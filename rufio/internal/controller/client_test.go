@@ -44,13 +44,17 @@ func TestTranslateDisableEtagMatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := controller.BMCOptions{ProviderOptions: &bmc.ProviderOptions{
-				Redfish: &bmc.RedfishOptions{
-					Port:             port,
-					UseBasicAuth:     true,
-					DisableEtagMatch: tt.disableEtagMatch,
+			opts := controller.BMCOptions{
+				// httptest's certificate is not in the system trust store.
+				InsecureTLS: true,
+				ProviderOptions: &bmc.ProviderOptions{
+					Redfish: &bmc.RedfishOptions{
+						Port:             port,
+						UseBasicAuth:     true,
+						DisableEtagMatch: tt.disableEtagMatch,
+					},
 				},
-			}}
+			}
 
 			o := append(opts.Translate(u.Hostname()), bmclib.WithLogger(logr.Discard()))
 			cl := bmclib.NewClient(u.Hostname(), "user", "pass", o...)
