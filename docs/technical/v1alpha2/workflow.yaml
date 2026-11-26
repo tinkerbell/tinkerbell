@@ -35,13 +35,15 @@ spec:
         name: "move-switch-port"
       timeoutSeconds: 600
     - name: "provision"
-      bootOptions:
-        toggleNetboot: true
-        #isoURL: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
-        #isoURL can be templated, for example:
-        #isoURL: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
-        bootMode: customboot
-        customboot:
+      boot:
+        netbootPolicy: "EnabledDuringTask" # Unchanged, EnabledDuringTask
+        method: "Custom" # Netboot, ISO, Custom
+        # With method ISO, set iso instead of custom:
+        #iso:
+        #  url: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
+        #  url can be templated, for example:
+        #  url: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
+        custom:
           preOperations:
             - powerAction: "off"
               timeoutSeconds: 30

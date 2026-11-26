@@ -151,7 +151,8 @@ const (
 
 // WorkflowTask defines a Workflow Task, an item of a Workflow's tasks that runs a Task on an Agent or Hardware.
 // +kubebuilder:validation:XValidation:rule="has(self.agentID) != has(self.hardwareRef)",message="exactly one of agentID or hardwareRef must be specified"
-// +kubebuilder:validation:XValidation:rule="!has(self.bootOptions) || has(self.hardwareRef)",message="bootOptions requires hardwareRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.boot) || has(self.hardwareRef)",message="boot requires hardwareRef"
+// +kubebuilder:validation:XValidation:rule="has(self.taskRef) || has(self.boot)",message="at least one of taskRef or boot must be specified"
 type WorkflowTask struct {
 	// Name identifies the Workflow Task within the Workflow. It must be unique among the Workflow's Tasks.
 	// +kubebuilder:validation:MinLength=1
@@ -176,14 +177,14 @@ type WorkflowTask struct {
 	TaskInputs `json:",inline"`
 
 	// HardwareRef is the Hardware this Task is for. The Task runs on the Hardware's Agent,
-	// templates read the Hardware as .hardware, and BootOptions boot it.
+	// templates read the Hardware as .hardware, and Boot boots it.
 	// Mutually exclusive with AgentID.
 	// +optional
 	HardwareRef *SimpleReference `json:"hardwareRef,omitempty"`
 
-	// BootOptions are options that control the booting of the Hardware in HardwareRef.
+	// Boot controls how the Hardware in HardwareRef is booted for this Workflow Task.
 	// +optional
-	BootOptions *BootOptions `json:"bootOptions,omitempty,omitzero"`
+	Boot *Boot `json:"boot,omitempty,omitzero"`
 
 	// TimeoutSeconds is how long this Workflow Task may run before it fails. The time starts when its
 	// boot operations start, or when an Agent picks up its Task if it has none, and includes
@@ -193,56 +194,90 @@ type WorkflowTask struct {
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// TaskRef is the Task associated with this Workflow.
-	// Omit it for a Task that only runs boot operations.
+	// Omit it for a Workflow Task that only boots the Hardware.
 	// +optional
 	TaskRef *SimpleReference `json:"taskRef,omitempty"`
 }
 
-// BootOptions are options that control the booting of Hardware.
-type BootOptions struct {
-	// ToggleNetboot indicates whether the the field in the associated Hardware for allowing network booting should
-	// be enabled before the Task is executed and disabled after the Task has completed successfully.
-	// HardwareRef must be set.
+// Boot controls how a Workflow boots the Hardware of a Workflow Task.
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:XValidation:rule="has(self.iso) == (has(self.method) && self.method == 'ISO')",message="iso must be set when, and only when, method is ISO"
+// +kubebuilder:validation:XValidation:rule="has(self.custom) == (has(self.method) && self.method == 'Custom')",message="custom must be set when, and only when, method is Custom"
+type Boot struct {
+	// Method is how the Hardware is booted, through its BMC, before the Task runs.
+	// Unset means the Workflow doesn't boot the Hardware.
 	// +optional
-	ToggleNetboot bool `json:"toggleNetboot,omitempty"`
+	Method BootMethod `json:"method,omitempty"`
 
-	// ISOURL is the URL of the ISO that will be one-time booted.
-	// When this field is set, a job.bmc.tinkerbell.org object will be created
-	// for getting the associated Hardware into a CDROM booting state.
-	// HardwareRef must name a Hardware that has a bmc.
-	// BootMode must be set to "isoboot".
+	// NetbootPolicy is what the Workflow does with the Hardware's netboot setting.
+	// Unset means Unchanged.
 	// +optional
-	// +kubebuilder:validation:Format=uri
-	ISOURL string `json:"isoURL,omitempty"`
+	NetbootPolicy NetbootPolicy `json:"netbootPolicy,omitempty"`
 
-	// BootMode is the type of booting that will be done. One of "netboot", "isoboot", or "customboot".
+	// ISO configures the ISO method.
 	// +optional
-	// +kubebuilder:validation:Enum=netboot;isoboot;customboot
-	BootMode BootMethod `json:"bootMode,omitempty"`
+	ISO *ISOBoot `json:"iso,omitempty"`
 
-	// Customboot is the configuration for the "customboot" boot mode.
-	// This allows users to define custom BMC Operations for pre and post a Task.
+	// Custom configures the Custom method.
 	// +optional
-	Customboot *Customboot `json:"customboot,omitempty,omitzero"`
+	Custom *CustomBoot `json:"custom,omitempty"`
 }
 
-// Customboot defines the configuration for the customboot boot mode.
-type Customboot struct {
-	// PreOperations are the BMC operations that will be run before any Task Actions.
+// BootMethod is how a Workflow boots Hardware through its BMC.
+// +kubebuilder:validation:Enum=Netboot;ISO;Custom
+type BootMethod string
+
+const (
+	// BootMethodNetboot sets the Hardware's next boot device to PXE and power cycles it.
+	BootMethodNetboot BootMethod = "Netboot"
+
+	// BootMethodISO mounts the ISO in iso.url as virtual media, boots the Hardware from it, and
+	// ejects it after the Task succeeds.
+	BootMethodISO BootMethod = "ISO"
+
+	// BootMethodCustom runs custom.preOperations before the Task and custom.postOperations after it.
+	BootMethodCustom BootMethod = "Custom"
+)
+
+// NetbootPolicy is what a Workflow does with the netboot setting of the Hardware it boots.
+// +kubebuilder:validation:Enum=Unchanged;EnabledDuringTask
+type NetbootPolicy string
+
+const (
+	// NetbootPolicyUnchanged leaves the Hardware's netboot setting as it is.
+	NetbootPolicyUnchanged NetbootPolicy = "Unchanged"
+
+	// NetbootPolicyEnabledDuringTask enables netboot on the Hardware before the Task runs and
+	// disables it after the Task succeeds.
+	NetbootPolicyEnabledDuringTask NetbootPolicy = "EnabledDuringTask"
+)
+
+// ISOBoot configures the ISO boot method.
+type ISOBoot struct {
+	// URL is the URL of the ISO the Hardware boots from once.
+	// +kubebuilder:validation:Format=uri
+	// +required
+	URL string `json:"url"`
+}
+
+// CustomBoot configures the Custom boot method.
+type CustomBoot struct {
+	// PreOperations are the BMC operations that run before the Task.
 	// In most cases these operations should get a machine into a state where a Tink Agent is running.
+	// +optional
+	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
 	PreOperations []bmc.Operations `json:"preOperations,omitempty"`
-	// PostOperations are the BMC operations that will be run after all Task Actions have completed.
+
+	// PostOperations are the BMC operations that run after the Task, only if it succeeds.
 	// In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
-	// These operations will be run only if all the associated Task Actions complete successfully.
+	// +optional
+	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
 	PostOperations []bmc.Operations `json:"postOperations,omitempty"`
 }
 
-func (b BootOptions) IsZero() bool {
-	return b.ISOURL == "" && !b.ToggleNetboot && b.BootMode == "" && (b.Customboot == nil || b.Customboot.IsZero())
-}
-
-func (c Customboot) IsZero() bool {
-	return len(c.PreOperations) == 0 && len(c.PostOperations) == 0
+// IsZero reports whether no field of b is set.
+func (b Boot) IsZero() bool {
+	return b.Method == "" && b.NetbootPolicy == "" && b.ISO == nil && b.Custom == nil
 }

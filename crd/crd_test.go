@@ -222,17 +222,17 @@ func TestWorkflowTaskTargets(t *testing.T) {
 		task    map[string]any
 		wantErr bool
 	}{
-		"hardware task":             {task: map[string]any{"hardwareRef": hardwareRef}},
-		"workflow agent task":       {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1"}},
-		"both targets":              {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "hardwareRef": hardwareRef}, wantErr: true},
-		"no target":                 {task: map[string]any{}, wantErr: true},
-		"agentID not in agents":     {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-2"}, wantErr: true},
-		"agentID without agents":    {task: map[string]any{"agentID": "switch-1"}, wantErr: true},
-		"bootOptions on agent task": {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "bootOptions": map[string]any{"toggleNetboot": true}}, wantErr: true},
-		"hardwareRef without name":  {task: map[string]any{"hardwareRef": map[string]any{}}, wantErr: true},
-		"OnCheckIn on agent task":   {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "renderPolicy": "OnCheckIn"}},
-		"unknown renderPolicy":      {task: map[string]any{"hardwareRef": hardwareRef, "renderPolicy": "Later"}, wantErr: true},
-		"invalid agent public key":  {agents: []any{agent("switch-1", "not-a-key")}, task: map[string]any{"agentID": "switch-1"}, wantErr: true},
+		"hardware task":            {task: map[string]any{"hardwareRef": hardwareRef}},
+		"workflow agent task":      {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1"}},
+		"both targets":             {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "hardwareRef": hardwareRef}, wantErr: true},
+		"no target":                {task: map[string]any{}, wantErr: true},
+		"agentID not in agents":    {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-2"}, wantErr: true},
+		"agentID without agents":   {task: map[string]any{"agentID": "switch-1"}, wantErr: true},
+		"boot on agent task":       {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "boot": map[string]any{"netbootPolicy": "EnabledDuringTask"}}, wantErr: true},
+		"hardwareRef without name": {task: map[string]any{"hardwareRef": map[string]any{}}, wantErr: true},
+		"OnCheckIn on agent task":  {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "renderPolicy": "OnCheckIn"}},
+		"unknown renderPolicy":     {task: map[string]any{"hardwareRef": hardwareRef, "renderPolicy": "Later"}, wantErr: true},
+		"invalid agent public key": {agents: []any{agent("switch-1", "not-a-key")}, task: map[string]any{"agentID": "switch-1"}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestWorkflowTaskTargets(t *testing.T) {
 		task := v1alpha2.WorkflowTask{
 			Name:        "boot-only",
 			HardwareRef: &v1alpha2.SimpleReference{Name: "machine1"},
-			BootOptions: &v1alpha2.BootOptions{ToggleNetboot: true},
+			Boot:        &v1alpha2.Boot{NetbootPolicy: v1alpha2.NetbootPolicyEnabledDuringTask},
 		}
 		b, err := json.Marshal(task)
 		if err != nil {
@@ -300,6 +300,48 @@ func TestWorkflowTaskNames(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			if errs := validate(map[string]any{"spec": map[string]any{"tasks": tt.tasks}}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWorkflowTaskBoot(t *testing.T) {
+	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	iso := map[string]any{"url": "https://example.com/captain.iso"}
+	custom := map[string]any{"preOperations": []any{map[string]any{"powerAction": "on"}}}
+
+	tests := map[string]struct {
+		boot    map[string]any
+		taskRef bool
+		wantErr bool
+	}{
+		"netboot":                 {boot: map[string]any{"method": "Netboot"}, taskRef: true},
+		"iso":                     {boot: map[string]any{"method": "ISO", "iso": iso}, taskRef: true},
+		"custom":                  {boot: map[string]any{"method": "Custom", "custom": custom}, taskRef: true},
+		"netbootPolicy only":      {boot: map[string]any{"netbootPolicy": "EnabledDuringTask"}, taskRef: true},
+		"boot only, no taskRef":   {boot: map[string]any{"method": "Netboot"}},
+		"neither boot nor task":   {wantErr: true},
+		"empty boot":              {boot: map[string]any{}, taskRef: true, wantErr: true},
+		"ISO without iso":         {boot: map[string]any{"method": "ISO"}, taskRef: true, wantErr: true},
+		"iso without method":      {boot: map[string]any{"iso": iso}, taskRef: true, wantErr: true},
+		"iso with method Custom":  {boot: map[string]any{"method": "Custom", "custom": custom, "iso": iso}, taskRef: true, wantErr: true},
+		"Custom without custom":   {boot: map[string]any{"method": "Custom"}, taskRef: true, wantErr: true},
+		"custom with method ISO":  {boot: map[string]any{"method": "ISO", "iso": iso, "custom": custom}, taskRef: true, wantErr: true},
+		"custom without method":   {boot: map[string]any{"custom": custom}, taskRef: true, wantErr: true},
+		"iso without url":         {boot: map[string]any{"method": "ISO", "iso": map[string]any{}}, taskRef: true, wantErr: true},
+		"lowercase legacy method": {boot: map[string]any{"method": "netboot"}, taskRef: true, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			task := map[string]any{"name": "entry", "hardwareRef": map[string]any{"name": "machine1"}}
+			if tt.boot != nil {
+				task["boot"] = tt.boot
+			}
+			if tt.taskRef {
+				task["taskRef"] = map[string]any{"name": "example"}
+			}
+			if errs := validate(map[string]any{"spec": map[string]any{"tasks": []any{task}}}); (len(errs) > 0) != tt.wantErr {
 				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
 			}
 		})

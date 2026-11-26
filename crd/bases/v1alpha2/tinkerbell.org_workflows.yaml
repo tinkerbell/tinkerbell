@@ -188,28 +188,18 @@ spec:
                         Mutually exclusive with HardwareRef.
                       maxLength: 253
                       type: string
-                    bootOptions:
-                      description: BootOptions are options that control the booting
-                        of the Hardware in HardwareRef.
+                    boot:
+                      description: Boot controls how the Hardware in HardwareRef is
+                        booted for this Workflow Task.
+                      minProperties: 1
                       properties:
-                        bootMode:
-                          description: BootMode is the type of booting that will be
-                            done. One of "netboot", "isoboot", or "customboot".
-                          enum:
-                          - netboot
-                          - isoboot
-                          - customboot
-                          type: string
-                        customboot:
-                          description: |-
-                            Customboot is the configuration for the "customboot" boot mode.
-                            This allows users to define custom BMC Operations for pre and post a Task.
+                        custom:
+                          description: Custom configures the Custom method.
                           properties:
                             postOperations:
                               description: |-
-                                PostOperations are the BMC operations that will be run after all Task Actions have completed.
+                                PostOperations are the BMC operations that run after the Task, only if it succeeds.
                                 In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
-                                These operations will be run only if all the associated Task Actions complete successfully.
                               items:
                                 description: |-
                                   Operations defines the operations that can be performed against a BMC.
@@ -421,9 +411,10 @@ spec:
                                     ? 1 : 0) == 1'
                               maxItems: 32
                               type: array
+                              x-kubernetes-list-type: atomic
                             preOperations:
                               description: |-
-                                PreOperations are the BMC operations that will be run before any Task Actions.
+                                PreOperations are the BMC operations that run before the Task.
                                 In most cases these operations should get a machine into a state where a Tink Agent is running.
                               items:
                                 description: |-
@@ -636,23 +627,45 @@ spec:
                                     ? 1 : 0) == 1'
                               maxItems: 32
                               type: array
+                              x-kubernetes-list-type: atomic
                           type: object
-                        isoURL:
+                        iso:
+                          description: ISO configures the ISO method.
+                          properties:
+                            url:
+                              description: URL is the URL of the ISO the Hardware
+                                boots from once.
+                              format: uri
+                              type: string
+                          required:
+                          - url
+                          type: object
+                        method:
                           description: |-
-                            ISOURL is the URL of the ISO that will be one-time booted.
-                            When this field is set, a job.bmc.tinkerbell.org object will be created
-                            for getting the associated Hardware into a CDROM booting state.
-                            HardwareRef must name a Hardware that has a bmc.
-                            BootMode must be set to "isoboot".
-                          format: uri
+                            Method is how the Hardware is booted, through its BMC, before the Task runs.
+                            Unset means the Workflow doesn't boot the Hardware.
+                          enum:
+                          - Netboot
+                          - ISO
+                          - Custom
                           type: string
-                        toggleNetboot:
+                        netbootPolicy:
                           description: |-
-                            ToggleNetboot indicates whether the the field in the associated Hardware for allowing network booting should
-                            be enabled before the Task is executed and disabled after the Task has completed successfully.
-                            HardwareRef must be set.
-                          type: boolean
+                            NetbootPolicy is what the Workflow does with the Hardware's netboot setting.
+                            Unset means Unchanged.
+                          enum:
+                          - Unchanged
+                          - EnabledDuringTask
+                          type: string
                       type: object
+                      x-kubernetes-validations:
+                      - message: iso must be set when, and only when, method is ISO
+                        rule: has(self.iso) == (has(self.method) && self.method ==
+                          'ISO')
+                      - message: custom must be set when, and only when, method is
+                          Custom
+                        rule: has(self.custom) == (has(self.method) && self.method
+                          == 'Custom')
                     env:
                       additionalProperties:
                         type: string
@@ -661,7 +674,7 @@ spec:
                     hardwareRef:
                       description: |-
                         HardwareRef is the Hardware this Task is for. The Task runs on the Hardware's Agent,
-                        templates read the Hardware as .hardware, and BootOptions boot it.
+                        templates read the Hardware as .hardware, and Boot boots it.
                         Mutually exclusive with AgentID.
                       properties:
                         name:
@@ -690,7 +703,7 @@ spec:
                     taskRef:
                       description: |-
                         TaskRef is the Task associated with this Workflow.
-                        Omit it for a Task that only runs boot operations.
+                        Omit it for a Workflow Task that only boots the Hardware.
                       properties:
                         name:
                           description: Name of the object.
@@ -735,8 +748,10 @@ spec:
                   x-kubernetes-validations:
                   - message: exactly one of agentID or hardwareRef must be specified
                     rule: has(self.agentID) != has(self.hardwareRef)
-                  - message: bootOptions requires hardwareRef
-                    rule: '!has(self.bootOptions) || has(self.hardwareRef)'
+                  - message: boot requires hardwareRef
+                    rule: '!has(self.boot) || has(self.hardwareRef)'
+                  - message: at least one of taskRef or boot must be specified
+                    rule: has(self.taskRef) || has(self.boot)
                 maxItems: 32
                 type: array
                 x-kubernetes-list-map-keys:

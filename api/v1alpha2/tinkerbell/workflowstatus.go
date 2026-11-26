@@ -208,17 +208,10 @@ const (
 	TemplateRenderedSuccess ConditionType = "TemplateRenderedSuccess"
 
 	DisabledCondition ConditionType = "Disabled"
-
-	BootMethodNetboot    BootMethod = "netboot"
-	BootMethodIsoboot    BootMethod = "isoboot"
-	BootMethodCustomboot BootMethod = "customboot"
 )
 
 type State int
-type (
-	ConditionType string
-	BootMethod    string
-)
+type ConditionType string
 
 const (
 	StatePreparing State = iota + 1
