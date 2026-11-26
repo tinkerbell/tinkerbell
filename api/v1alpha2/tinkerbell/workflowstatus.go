@@ -209,15 +209,15 @@ const (
 
 	DisabledCondition ConditionType = "Disabled"
 
-	BootModeNetboot    BootMode = "netboot"
-	BootModeIsoboot    BootMode = "isoboot"
-	BootModeCustomboot BootMode = "customboot"
+	BootMethodNetboot    BootMethod = "netboot"
+	BootMethodIsoboot    BootMethod = "isoboot"
+	BootMethodCustomboot BootMethod = "customboot"
 )
 
 type State int
 type (
 	ConditionType string
-	BootMode      string
+	BootMethod    string
 )
 
 const (

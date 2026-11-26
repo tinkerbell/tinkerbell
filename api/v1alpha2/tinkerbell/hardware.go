@@ -49,6 +49,11 @@ type HardwareSpec struct {
 	// +optional
 	BMC *BMC `json:"bmc,omitempty"`
 
+	// BootMode is the firmware interface the Hardware boots with. One of UEFI or BIOS.
+	// +kubebuilder:default=UEFI
+	// +optional
+	BootMode BootMode `json:"bootMode,omitempty"`
+
 	// Instance describes data that is less permanent than any physical attributes of the Hardware.
 	// +optional
 	Instance *Instance `json:"instance,omitempty"`
@@ -69,6 +74,18 @@ type HardwareSpec struct {
 	// +listMapKey=name
 	StorageDevices []StorageDevice `json:"storageDevices,omitempty"`
 }
+
+// BootMode is the firmware interface a Hardware boots with.
+// +kubebuilder:validation:Enum=UEFI;BIOS
+type BootMode string
+
+const (
+	// BootModeUEFI indicates the Hardware boots using UEFI firmware.
+	BootModeUEFI BootMode = "UEFI"
+
+	// BootModeBIOS indicates the Hardware boots using legacy BIOS firmware.
+	BootModeBIOS BootMode = "BIOS"
+)
 
 type Agent struct {
 	// ID is the unique identifier an Agent uses that is associated with this Hardware.

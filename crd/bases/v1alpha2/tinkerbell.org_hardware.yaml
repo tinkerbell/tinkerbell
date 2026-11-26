@@ -93,15 +93,6 @@ spec:
                 description: BMC contains connection and configuration data for the
                   BMC (Baseboard Management Controller) of this Hardware.
                 properties:
-                  bootMode:
-                    default: UEFI
-                    description: |-
-                      BootMode specifies the firmware boot mode of the Hardware.
-                      One of UEFI or BIOS.
-                    enum:
-                    - UEFI
-                    - BIOS
-                    type: string
                   connection:
                     description: Connection contains connection data for a Baseboard
                       Management Controller.
@@ -334,6 +325,14 @@ spec:
                     - host
                     type: object
                 type: object
+              bootMode:
+                default: UEFI
+                description: BootMode is the firmware interface the Hardware boots
+                  with. One of UEFI or BIOS.
+                enum:
+                - UEFI
+                - BIOS
+                type: string
               instance:
                 description: Instance describes data that is less permanent than any
                   physical attributes of the Hardware.

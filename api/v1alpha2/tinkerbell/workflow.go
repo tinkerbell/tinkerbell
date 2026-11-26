@@ -206,7 +206,7 @@ type BootOptions struct {
 	// BootMode is the type of booting that will be done. One of "netboot", "isoboot", or "customboot".
 	// +optional
 	// +kubebuilder:validation:Enum=netboot;isoboot;customboot
-	BootMode BootMode `json:"bootMode,omitempty"`
+	BootMode BootMethod `json:"bootMode,omitempty"`
 
 	// Customboot is the configuration for the "customboot" boot mode.
 	// This allows users to define custom BMC Operations for pre and post a Task.
