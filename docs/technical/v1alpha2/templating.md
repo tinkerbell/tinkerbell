@@ -45,7 +45,7 @@ flowchart TD
 ### Reference scope
 
 - **`.references` is object-local, always.** `Hardware`, `Task`, and `Workflow` can each only read their *own* `spec.references`. No object can read another object's references.
-- **Cross-object data flows only through rendered spec fields.** For a Task to use Workflow reference data, the `Workflow` renders its own reference into one of its spec fields (for example `globals.env` or `templateMap`), and the Task reads that already-rendered field via `.workflow.spec.*`.
+- **Cross-object data flows only through rendered spec fields.** For a Task to use Workflow reference data, the `Workflow` renders its own reference into one of its spec fields (for example `env` or `vars`), and the Task reads that already-rendered field via `.workflow.spec.*`.
 
 For example, a Workflow renders its own reference into a spec field:
 
@@ -57,10 +57,9 @@ spec:
       name: "secret01"
       resource: "secrets"
       version: "v1"
-  globals:
-    env:
-      # A Workflow may template its OWN reference into a spec field.
-      SECRET_DATA: "{{ .references.mysecret.data | b64dec }}"
+  vars:
+    # A Workflow may template its OWN reference into a spec field.
+    secretData: "{{ .references.mysecret.data | b64dec }}"
 ```
 
 The Task then reads the already-rendered value from the Workflow's spec — never from `.workflow.references`:
@@ -74,7 +73,7 @@ spec:
       command: "/bin/sh"
       args:
         - "-c"
-        - "echo {{ .workflow.spec.globals.env.SECRET_DATA }} > /tmp/data.txt"
+        - "echo {{ .workflow.spec.vars.secretData }} > /tmp/data.txt"
 ```
 
 ## How template data is addressed
@@ -140,7 +139,7 @@ A `Workflow` orchestrates one or more `Tasks` and binds them to `Hardware`. The 
 
 ```gotemplate
 # Reference another field in this same Workflow object
-{{ .workflow.spec.globals.templateMap.globalKey }}
+{{ .workflow.spec.vars.globalKey }}
 ```
 
 ### `.references`
@@ -227,13 +226,13 @@ spec:
 
 ### `.workflow`
 
-`.workflow` gives the `Task` access to fields on the `Workflow` that references it (the taskRef field in the Workflow Spec), at render time. This is how per-run values (globals, template maps, per-task extras) can be referenced by a Task.
+`.workflow` gives the `Task` access to fields on the `Workflow` that references it (the taskRef field in the Workflow Spec), at render time. This is how per-run values (the Workflow's `env`, `vars`, and `volumes`, and those of its Workflow Tasks) can be referenced by a Task.
 
 Any value in the Workflow's spec can be accessed via `.workflow.spec`. The Workflow's `references` are **not** accessible to the Task; to pass reference-derived data, the Workflow must render its own reference into a spec field that the Task then reads (see [Reference scope](#reference-scope)).
 
 ```gotemplate
-# Read a value from the Workflow's global templateMap, defaulting to "1"
-{{ default "1" .workflow.spec.globals.templateMap.globalKey }}
+# Read a value from the Workflow's vars, defaulting to "1"
+{{ default "1" .workflow.spec.vars.globalKey }}
 ```
 
 Because `.workflow` values are user-supplied and may be absent, prefer null-safe lookups for deep paths (see [Safe lookups and defaults](#safe-lookups-and-defaults)).
@@ -280,19 +279,19 @@ Two Sprig helpers are commonly used to supply fallbacks; they differ in how they
 - **`default`** substitutes its default whenever the value is empty/falsy (`nil`, `""`, `0`, `false`), but it only guards the **final** value. Traversing a dot path through a missing intermediate key raises a template error.
 
   ```gotemplate
-  {{ default "1" .workflow.spec.globals.templateMap.globalKey }}
+  {{ default "1" .workflow.spec.vars.globalKey }}
   ```
 
 - **`dig`** walks each key safely and returns its default if **any** key along the path is missing — but it only defaults on *absent* keys, not on present-but-empty values.
 
   ```gotemplate
-  {{ dig "spec" "globals" "templateMap" "envTwo" "2" .workflow }}
+  {{ dig "spec" "vars" "envTwo" "2" .workflow }}
   ```
 
 To get both null-safe traversal **and** empty-value fallback, give `dig` an empty default and wrap it in `default`:
 
 ```gotemplate
-{{ default "2" (dig "spec" "globals" "templateMap" "envTwo" "" .workflow) }}
+{{ default "2" (dig "spec" "vars" "envTwo" "" .workflow) }}
 ```
 
 ## Constraints: value templating only

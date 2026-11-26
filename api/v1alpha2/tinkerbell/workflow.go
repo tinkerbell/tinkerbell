@@ -55,9 +55,6 @@ type WorkflowSpec struct {
 	// +optional
 	Disabled *bool `json:"disabled,omitempty"`
 
-	// Globals are extra configuration that is applied to all Tasks in the Workflow.
-	Globals *Extra `json:"globals,omitempty"`
-
 	// References are dynamic and defined by the user.
 	// These will be available to use in Actions as template dot notation.
 	//
@@ -89,22 +86,25 @@ type WorkflowSpec struct {
 	// +kubebuilder:validation:MaxItems=32
 	Tasks []WorkflowTask `json:"tasks,omitempty"`
 
-	// Vars are custom variables that can be filled with arbitrary key-value pairs.
-	// +optional
-	Vars map[string]string `json:"vars,omitempty"`
+	// TaskInputs here apply to every Task in the Workflow.
+	TaskInputs `json:",inline"`
 }
 
-type Extra struct {
-	// Env variables defined here are additive to any existing environment variables.
+// TaskInputs are values a Workflow passes to the Tasks it runs. An env key set on a Workflow Task
+// overrides the same key set on the Workflow, which overrides the same key set in the Task.
+type TaskInputs struct {
+	// Env are environment variables for the Task's Actions.
 	// +optional
 	Env map[string]string `json:"env,omitempty"`
 
-	// TemplateMap is a mapping of key/values that will be used when templating a Task.
+	// Vars are values the Task can read in templates through .workflow, such as
+	// {{ .workflow.spec.vars.key }}.
 	// +optional
-	TemplateMap map[string]string `json:"templateMap,omitempty"`
+	Vars map[string]string `json:"vars,omitempty"`
 
-	// Volumes defined here are additive to any existing volumes.
+	// Volumes are added to the volumes of the Task's Actions.
 	// +optional
+	// +listType=atomic
 	Volumes []Volume `json:"volumes,omitempty"`
 }
 
@@ -172,9 +172,8 @@ type WorkflowTask struct {
 	// +optional
 	RenderPolicy RenderPolicy `json:"renderPolicy,omitempty"`
 
-	// Extra configuration that is applied to this specific Task.
-	// +optional
-	Extra *Extra `json:"extra,omitempty"`
+	// TaskInputs here apply only to this Workflow Task.
+	TaskInputs `json:",inline"`
 
 	// HardwareRef is the Hardware this Task is for. The Task runs on the Hardware's Agent,
 	// templates read the Hardware as .hardware, and BootOptions boot it.

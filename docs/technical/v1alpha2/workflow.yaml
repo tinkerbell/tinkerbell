@@ -13,20 +13,20 @@ spec:
         wireguard:
           publicKey: "q4Hc8Q2rG0b1m9q2Wc7gB2sGq0bR3iX9Uo8nKp1vT0E="
   disabled: false
-  globals:
-    env:
-      globalOne: "1"
-    templateMap:
-      "globalKey": "value"
-      "artifactServer": "{{ .references.mysecret.data.datacenterSpecificURL | b64dec }}"
-    volumes:
-      - "/etc/data2:/data2:ro"
+  env:
+    globalOne: "1"
   references:
     "mysecret":
       group: ""
       name: "secret01"
       resource: "secrets"
       version: "v1"
+  vars:
+    exampleVar: "exampleValue"
+    globalKey: "value"
+    artifactServer: "{{ .references.mysecret.data.datacenterSpecificURL | b64dec }}"
+  volumes:
+    - "/etc/data2:/data2:ro"
   tasks:
     - name: "move-switch-port"
       agentID: "switch-agent-1"
@@ -111,13 +111,12 @@ spec:
             #        name: "secure-boot-certs"
             #        key: "db.pem"
             - powerAction: "cycle" # on, off, soft, status, cycle, reset
-      extra:
-        env:
-          workflowOne: "1"
-        templateMap:
-          "workflowKey": "value"
-        volumes:
-          - "/etc/data3:/data4:ro"
+      env:
+        workflowOne: "1"
+      vars:
+        workflowKey: "value"
+      volumes:
+        - "/etc/data3:/data4:ro"
       hardwareRef:
         name: "example"
       renderPolicy: "OnCheckIn"
@@ -125,5 +124,3 @@ spec:
         name: "example"
       timeoutSeconds: 600
   timeoutSeconds: 800
-  vars:
-    exampleVar: "exampleValue"

@@ -124,35 +124,10 @@ spec:
                   Disabled pauses the Workflow when set to true, preventing its Tasks from
                   executing. When false or unset, the Workflow runs normally.
                 type: boolean
-              globals:
-                description: Globals are extra configuration that is applied to all
-                  Tasks in the Workflow.
-                properties:
-                  env:
-                    additionalProperties:
-                      type: string
-                    description: Env variables defined here are additive to any existing
-                      environment variables.
-                    type: object
-                  templateMap:
-                    additionalProperties:
-                      type: string
-                    description: TemplateMap is a mapping of key/values that will
-                      be used when templating a Task.
-                    type: object
-                  volumes:
-                    description: Volumes defined here are additive to any existing
-                      volumes.
-                    items:
-                      description: "Volume is a specification for mounting a location
-                        on a Host into an Action container.\nVolumes take the form
-                        {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                        specifying a VOLUME-NAME that does not exist it will be created
-                        for you.\nExamples:\n\nRead-only bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable
-                        volume name bound to /data\n\n\tshared_volume:/data\n\nSee
-                        https://docs.docker.com/storage/volumes/ for additional details."
-                      type: string
-                    type: array
+              env:
+                additionalProperties:
+                  type: string
+                description: Env are environment variables for the Task's Actions.
                 type: object
               references:
                 additionalProperties:
@@ -678,37 +653,10 @@ spec:
                             HardwareRef must be set.
                           type: boolean
                       type: object
-                    extra:
-                      description: Extra configuration that is applied to this specific
-                        Task.
-                      properties:
-                        env:
-                          additionalProperties:
-                            type: string
-                          description: Env variables defined here are additive to
-                            any existing environment variables.
-                          type: object
-                        templateMap:
-                          additionalProperties:
-                            type: string
-                          description: TemplateMap is a mapping of key/values that
-                            will be used when templating a Task.
-                          type: object
-                        volumes:
-                          description: Volumes defined here are additive to any existing
-                            volumes.
-                          items:
-                            description: "Volume is a specification for mounting a
-                              location on a Host into an Action container.\nVolumes
-                              take the form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                              specifying a VOLUME-NAME that does not exist it will
-                              be created for you.\nExamples:\n\nRead-only bind mount
-                              bound to /data\n\n\t/etc/data:/data:ro\n\nWritable volume
-                              name bound to /data\n\n\tshared_volume:/data\n\nSee
-                              https://docs.docker.com/storage/volumes/ for additional
-                              details."
-                            type: string
-                          type: array
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: Env are environment variables for the Task's Actions.
                       type: object
                     hardwareRef:
                       description: |-
@@ -759,6 +707,28 @@ spec:
                       format: int64
                       minimum: 1
                       type: integer
+                    vars:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Vars are values the Task can read in templates through .workflow, such as
+                        {{ .workflow.spec.vars.key }}.
+                      type: object
+                    volumes:
+                      description: Volumes are added to the volumes of the Task's
+                        Actions.
+                      items:
+                        description: "Volume is a specification for mounting a location
+                          on a Host into an Action container.\nVolumes take the form
+                          {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
+                          specifying a VOLUME-NAME that does not exist it will be
+                          created for you.\nExamples:\n\nRead-only bind mount bound
+                          to /data\n\n\t/etc/data:/data:ro\n\nWritable volume name
+                          bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
+                          for additional details."
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
                   required:
                   - name
                   type: object
@@ -783,9 +753,23 @@ spec:
               vars:
                 additionalProperties:
                   type: string
-                description: Vars are custom variables that can be filled with arbitrary
-                  key-value pairs.
+                description: |-
+                  Vars are values the Task can read in templates through .workflow, such as
+                  {{ .workflow.spec.vars.key }}.
                 type: object
+              volumes:
+                description: Volumes are added to the volumes of the Task's Actions.
+                items:
+                  description: "Volume is a specification for mounting a location
+                    on a Host into an Action container.\nVolumes take the form {SRC-VOLUME-NAME
+                    | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen specifying a
+                    VOLUME-NAME that does not exist it will be created for you.\nExamples:\n\nRead-only
+                    bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable
+                    volume name bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
+                    for additional details."
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
             type: object
             x-kubernetes-validations:
             - message: tasks[].agentID must name an Agent in spec.agents

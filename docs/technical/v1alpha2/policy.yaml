@@ -14,13 +14,12 @@ spec:
         config:
           addAttributes: true
           disabled: false
-          globals:
-            env:
-              EXAMPLE_ENV: example_value
-            templateMap:
-              "exampleKey": value
-            volumes:
-              - "/etc/data2:/data2:ro"
+          env:
+            EXAMPLE_ENV: example_value
+          vars:
+            exampleKey: value
+          volumes:
+            - "/etc/data2:/data2:ro"
           references:
             "mysecret":
               name: "secret01"
@@ -29,13 +28,12 @@ spec:
           timeoutSeconds: 600
           tasks:
             - name: "example"
-              extra:
-                env:
-                  TASK_ENV: task_value
-                templateMap:
-                  "taskKey": value
-                volumes:
-                  - "/etc/task-data:/data:ro"
+              env:
+                TASK_ENV: task_value
+              vars:
+                taskKey: value
+              volumes:
+                - "/etc/task-data:/data:ro"
               timeoutSeconds: 300
               taskRef:
                 name: example

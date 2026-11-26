@@ -121,9 +121,9 @@ type WorkflowConfig struct {
 	// +optional
 	Disabled *bool `json:"disabled,omitempty"`
 
-	// Globals holds any additional configuration values that will be applied to all Tasks in the created Workflow.
-	// This maps to WorkflowSpec.Globals.
-	Globals *Extra `json:"globals,omitempty"`
+	// TaskInputs here apply to every Task in the created Workflow.
+	// They map to the WorkflowSpec's TaskInputs.
+	TaskInputs `json:",inline"`
 
 	// References are dynamic and defined by the user.
 	// These will be available to use in Actions as template dot notation.
@@ -165,9 +165,9 @@ type WorkflowTaskConfig struct {
 	// +required
 	Name string `json:"name"`
 
-	// Extra configuration that is applied to this specific Task.
-	// +optional
-	Extra *Extra `json:"extra,omitempty"`
+	// TaskInputs here apply only to this Workflow Task.
+	// They map to the WorkflowTask's TaskInputs.
+	TaskInputs `json:",inline"`
 
 	// TimeoutSeconds is how long this Workflow Task may run before it fails.
 	// It maps to WorkflowTask.TimeoutSeconds.
