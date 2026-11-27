@@ -90,240 +90,296 @@ spec:
                     type: boolean
                 type: object
               bmc:
-                description: BMC contains connection and configuration data for the
-                  BMC (Baseboard Management Controller) of this Hardware.
+                description: BMC is how to connect to the Hardware's BMC (Baseboard
+                  Management Controller).
                 properties:
-                  connection:
-                    description: Connection contains connection data for a Baseboard
-                      Management Controller.
+                  credentialsRef:
+                    description: |-
+                      CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
+                      The Secret must contain username and password keys.
+                      This is optional as it is not required when using the RPC provider.
                     properties:
-                      credentialsRef:
-                        description: |-
-                          CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
-                          The Secret must contain username and password keys.
-                          This is optional as it is not required when using the RPC provider.
+                      name:
+                        description: Name of the object.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  host:
+                    description: Host is the IP address or hostname of the BMC.
+                    minLength: 1
+                    type: string
+                  providerOptions:
+                    description: |-
+                      ProviderOptions contains provider specific options. Options for a provider configure it only;
+                      ProviderSelection decides whether it is tried.
+                    properties:
+                      homeAssistant:
+                        description: HomeAssistant contains the options to customize
+                          the HomeAssistant provider.
                         properties:
+                          powerOperationDelaySeconds:
+                            description: PowerOperationDelaySeconds is the number
+                              of seconds to wait after a power operation before proceeding
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          switchEntityID:
+                            description: SwitchEntityID is the entity ID of the Home
+                              Assistant switch entity to control power state
+                            type: string
+                        required:
+                        - switchEntityID
+                        type: object
+                      intelAMT:
+                        description: IntelAMT contains the options to customize the
+                          IntelAMT provider.
+                        properties:
+                          hostScheme:
+                            default: http
+                            description: HostScheme determines whether to use http
+                              or https for intelAMT calls.
+                            enum:
+                            - http
+                            - https
+                            type: string
+                          port:
+                            description: Port that intelAMT will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      ipmiTool:
+                        description: IPMITool contains the options to customize the
+                          IPMITool provider.
+                        properties:
+                          cipherSuite:
+                            description: CipherSuite that ipmitool will use for calls.
+                            type: string
+                          port:
+                            description: Port that ipmitool will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      redfish:
+                        description: Redfish contains the options to customize the
+                          Redfish provider.
+                        properties:
+                          etagMatchDisabled:
+                            description: |-
+                              EtagMatchDisabled stops the redfish provider from sending a resource's ETag in an If-Match header
+                              on PATCH and POST requests. Some BMC implementations reject a request whose If-Match doesn't
+                              match the ETag they expect, with 412 Precondition Failed, even when the ETag came from a read just before.
+                              Unset is equivalent to false.
+                            type: boolean
+                          port:
+                            description: Port that redfish will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                          systemName:
+                            description: |-
+                              SystemName is the name of the system to use for redfish calls.
+                              With redfish implementations that manage multiple systems via a single endpoint, this allows for specifying the system to manage.
+                            type: string
+                          useBasicAuth:
+                            description: |-
+                              UseBasicAuth for redfish calls. The default is false which means token based auth is used.
+                              Unset is equivalent to false.
+                            type: boolean
+                        type: object
+                      rpc:
+                        description: RPC contains the options to customize the RPC
+                          provider.
+                        properties:
+                          consumerURL:
+                            description: |-
+                              ConsumerURL is the URL where an rpc consumer/listener is running
+                              and to which we will send and receive all notifications.
+                            type: string
+                          experimental:
+                            description: Experimental options.
+                            properties:
+                              customRequestPayload:
+                                description: CustomRequestPayload must be in json.
+                                type: string
+                              dotPath:
+                                description: 'DotPath is the path to the json object
+                                  where the bmclib RequestPayload{} struct will be
+                                  embedded. For example: object.data.body'
+                                type: string
+                            type: object
+                          hmac:
+                            description: HMAC is the options used to create a HMAC
+                              signature.
+                            properties:
+                              algorithmPrefixDisabled:
+                                description: |-
+                                  AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
+                                  Unset is equivalent to false.
+                                type: boolean
+                              secrets:
+                                additionalProperties:
+                                  items:
+                                    description: SimpleReference identifies an object
+                                      by name in the same namespace as the referring
+                                      object.
+                                    properties:
+                                      name:
+                                        description: Name of the object.
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  type: array
+                                description: Secrets are a map of algorithms to secrets
+                                  used for signing.
+                                type: object
+                            type: object
+                          logNotificationsDisabled:
+                            description: |-
+                              LogNotificationsDisabled determines whether responses from rpc consumer/listeners will be logged or not.
+                              Unset is equivalent to false.
+                            type: boolean
+                          request:
+                            description: Request is the options used to create the
+                              rpc HTTP request.
+                            properties:
+                              httpContentType:
+                                description: HTTPContentType is the content type to
+                                  use for the rpc request notification.
+                                type: string
+                              httpMethod:
+                                description: HTTPMethod is the HTTP method to use
+                                  for the rpc request notification.
+                                type: string
+                              staticHeaders:
+                                additionalProperties:
+                                  items:
+                                    type: string
+                                  type: array
+                                description: StaticHeaders are predefined headers
+                                  that will be added to every request.
+                                type: object
+                              timestampFormat:
+                                description: TimestampFormat is the time format for
+                                  the timestamp header.
+                                type: string
+                              timestampHeader:
+                                description: 'TimestampHeader is the header name that
+                                  should contain the timestamp. Example: X-BMCLIB-Timestamp'
+                                type: string
+                            type: object
+                          signature:
+                            description: Signature is the options used for adding
+                              an HMAC signature to an HTTP request.
+                            properties:
+                              appendAlgorithmToHeaderDisabled:
+                                description: |-
+                                  AppendAlgorithmToHeaderDisabled decides whether to append the algorithm to the signature header or not.
+                                  Example: X-BMCLIB-Signature becomes X-BMCLIB-Signature-256
+                                  When set to true, a header will be added for each algorithm. Example: X-BMCLIB-Signature-256 and X-BMCLIB-Signature-512
+                                  Unset is equivalent to false.
+                                type: boolean
+                              headerName:
+                                description: 'HeaderName is the header name that should
+                                  contain the signature(s). Example: X-BMCLIB-Signature'
+                                type: string
+                              includedPayloadHeaders:
+                                description: |-
+                                  IncludedPayloadHeaders are headers whose values will be included in the signature payload. Example: X-BMCLIB-My-Custom-Header
+                                  All headers will be deduplicated.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            type: object
+                        required:
+                        - consumerURL
+                        type: object
+                    type: object
+                  providerSelection:
+                    description: |-
+                      ProviderSelection is which bmclib providers are tried, and in what order.
+                      Unset means every provider, in bmclib's default order.
+                    properties:
+                      policy:
+                        description: Policy is how Providers are used.
+                        enum:
+                        - Prefer
+                        - Only
+                        type: string
+                      providers:
+                        description: Providers are the providers to try, in order.
+                        items:
+                          description: ProviderName is the name of a bmclib provider.
+                          enum:
+                          - ASRockRack
+                          - Compal
+                          - Dell
+                          - HomeAssistant
+                          - IntelAMT
+                          - IPMI
+                          - IPMITool
+                          - Lenovo
+                          - OpenBMC
+                          - Redfish
+                          - RPC
+                          - Supermicro
+                          type: string
+                        maxItems: 12
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: providers must not repeat
+                          rule: self.all(p, self.exists_one(q, q == p))
+                    required:
+                    - policy
+                    - providers
+                    type: object
+                  tls:
+                    description: |-
+                      TLS is how the BMC's TLS certificate is verified.
+                      Unset means it is verified against the system's trusted CAs.
+                    properties:
+                      caCertificatePEMConfigMapRef:
+                        description: |-
+                          CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                          object that holds the connection, that holds the PEM-encoded CA certificates to verify the
+                          BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
+                          secret, so it lives in a ConfigMap rather than a Secret.
+                        properties:
+                          key:
+                            description: Key within the ConfigMap's data.
+                            minLength: 1
+                            type: string
                           name:
-                            description: Name of the object.
+                            description: Name of the ConfigMap.
                             minLength: 1
                             type: string
                         required:
+                        - key
                         - name
                         type: object
-                      host:
-                        description: Host is the IP address or hostname of the BMC.
-                        minLength: 1
-                        type: string
-                      insecureTLS:
+                      verificationDisabled:
                         description: |-
-                          InsecureTLS indicates whether to skip TLS certificate verification when connecting to the BMC.
+                          VerificationDisabled, when true, skips verifying the BMC's certificate.
                           Unset is equivalent to false.
                         type: boolean
-                      providerOptions:
-                        description: ProviderOptions contains provider specific options.
-                        properties:
-                          homeAssistant:
-                            description: HomeAssistant contains the options to customize
-                              the HomeAssistant provider.
-                            properties:
-                              powerOperationDelaySeconds:
-                                description: PowerOperationDelaySeconds is the number
-                                  of seconds to wait after a power operation before
-                                  proceeding
-                                format: int32
-                                minimum: 0
-                                type: integer
-                              switchEntityID:
-                                description: SwitchEntityID is the entity ID of the
-                                  Home Assistant switch entity to control power state
-                                type: string
-                            required:
-                            - switchEntityID
-                            type: object
-                          intelAMT:
-                            description: IntelAMT contains the options to customize
-                              the IntelAMT provider.
-                            properties:
-                              hostScheme:
-                                default: http
-                                description: HostScheme determines whether to use
-                                  http or https for intelAMT calls.
-                                enum:
-                                - http
-                                - https
-                                type: string
-                              port:
-                                description: Port that intelAMT will use for calls.
-                                format: int32
-                                type: integer
-                            type: object
-                          ipmitool:
-                            description: IPMITOOL contains the options to customize
-                              the Ipmitool provider.
-                            properties:
-                              cipherSuite:
-                                description: CipherSuite that ipmitool will use for
-                                  calls.
-                                type: string
-                              port:
-                                description: Port that ipmitool will use for calls.
-                                format: int32
-                                type: integer
-                            type: object
-                          preferredOrder:
-                            description: |-
-                              PreferredOrder allows customizing the order that BMC providers are called.
-                              Providers added to this list will be moved to the front of the default order.
-                              Provider names are case insensitive.
-                              The default order is: ipmitool, asrockrack, gofish, intelamt, dell, supermicro, openbmc.
-                            items:
-                              description: ProviderName is the bmclib specific provider
-                                name. Names are case insensitive.
-                              pattern: (?i)^(ipmitool|asrockrack|gofish|IntelAMT|dell|supermicro|openbmc)$
-                              type: string
-                            type: array
-                            x-kubernetes-list-type: atomic
-                          redfish:
-                            description: Redfish contains the options to customize
-                              the Redfish provider.
-                            properties:
-                              etagMatchDisabled:
-                                description: |-
-                                  EtagMatchDisabled stops the redfish provider from sending a resource's ETag in an If-Match header
-                                  on PATCH and POST requests. Some BMC implementations reject a request whose If-Match doesn't
-                                  match the ETag they expect, with 412 Precondition Failed, even when the ETag came from a read just before.
-                                  Unset is equivalent to false.
-                                type: boolean
-                              port:
-                                description: Port that redfish will use for calls.
-                                format: int32
-                                type: integer
-                              systemName:
-                                description: |-
-                                  SystemName is the name of the system to use for redfish calls.
-                                  With redfish implementations that manage multiple systems via a single endpoint, this allows for specifying the system to manage.
-                                type: string
-                              useBasicAuth:
-                                description: |-
-                                  UseBasicAuth for redfish calls. The default is false which means token based auth is used.
-                                  Unset is equivalent to false.
-                                type: boolean
-                            type: object
-                          rpc:
-                            description: RPC contains the options to customize the
-                              RPC provider.
-                            properties:
-                              consumerURL:
-                                description: |-
-                                  ConsumerURL is the URL where an rpc consumer/listener is running
-                                  and to which we will send and receive all notifications.
-                                type: string
-                              experimental:
-                                description: Experimental options.
-                                properties:
-                                  customRequestPayload:
-                                    description: CustomRequestPayload must be in json.
-                                    type: string
-                                  dotPath:
-                                    description: 'DotPath is the path to the json
-                                      object where the bmclib RequestPayload{} struct
-                                      will be embedded. For example: object.data.body'
-                                    type: string
-                                type: object
-                              hmac:
-                                description: HMAC is the options used to create a
-                                  HMAC signature.
-                                properties:
-                                  algorithmPrefixDisabled:
-                                    description: |-
-                                      AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
-                                      Unset is equivalent to false.
-                                    type: boolean
-                                  secrets:
-                                    additionalProperties:
-                                      items:
-                                        description: SimpleReference identifies an
-                                          object by name in the same namespace as
-                                          the referring object.
-                                        properties:
-                                          name:
-                                            description: Name of the object.
-                                            minLength: 1
-                                            type: string
-                                        required:
-                                        - name
-                                        type: object
-                                      type: array
-                                    description: Secrets are a map of algorithms to
-                                      secrets used for signing.
-                                    type: object
-                                type: object
-                              logNotificationsDisabled:
-                                description: |-
-                                  LogNotificationsDisabled determines whether responses from rpc consumer/listeners will be logged or not.
-                                  Unset is equivalent to false.
-                                type: boolean
-                              request:
-                                description: Request is the options used to create
-                                  the rpc HTTP request.
-                                properties:
-                                  httpContentType:
-                                    description: HTTPContentType is the content type
-                                      to use for the rpc request notification.
-                                    type: string
-                                  httpMethod:
-                                    description: HTTPMethod is the HTTP method to
-                                      use for the rpc request notification.
-                                    type: string
-                                  staticHeaders:
-                                    additionalProperties:
-                                      items:
-                                        type: string
-                                      type: array
-                                    description: StaticHeaders are predefined headers
-                                      that will be added to every request.
-                                    type: object
-                                  timestampFormat:
-                                    description: TimestampFormat is the time format
-                                      for the timestamp header.
-                                    type: string
-                                  timestampHeader:
-                                    description: 'TimestampHeader is the header name
-                                      that should contain the timestamp. Example:
-                                      X-BMCLIB-Timestamp'
-                                    type: string
-                                type: object
-                              signature:
-                                description: Signature is the options used for adding
-                                  an HMAC signature to an HTTP request.
-                                properties:
-                                  appendAlgorithmToHeaderDisabled:
-                                    description: |-
-                                      AppendAlgorithmToHeaderDisabled decides whether to append the algorithm to the signature header or not.
-                                      Example: X-BMCLIB-Signature becomes X-BMCLIB-Signature-256
-                                      When set to true, a header will be added for each algorithm. Example: X-BMCLIB-Signature-256 and X-BMCLIB-Signature-512
-                                      Unset is equivalent to false.
-                                    type: boolean
-                                  headerName:
-                                    description: 'HeaderName is the header name that
-                                      should contain the signature(s). Example: X-BMCLIB-Signature'
-                                    type: string
-                                  includedPayloadHeaders:
-                                    description: |-
-                                      IncludedPayloadHeaders are headers whose values will be included in the signature payload. Example: X-BMCLIB-My-Custom-Header
-                                      All headers will be deduplicated.
-                                    items:
-                                      type: string
-                                    type: array
-                                    x-kubernetes-list-type: atomic
-                                type: object
-                            required:
-                            - consumerURL
-                            type: object
-                        type: object
-                    required:
-                    - host
                     type: object
+                    x-kubernetes-validations:
+                    - message: caCertificatePEMConfigMapRef can't be set when verificationDisabled
+                        is true
+                      rule: '!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                required:
+                - host
                 type: object
               bootMode:
                 default: UEFI

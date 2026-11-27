@@ -230,6 +230,38 @@ func TestHardwareNetworkInterfaceValidation(t *testing.T) {
 	}
 }
 
+func TestHardwareBMC(t *testing.T) {
+	validate := newCRValidator(t, "v1alpha2", "hardware.tinkerbell.org")
+	caRef := map[string]any{"name": "bmc-ca", "key": "ca.crt"}
+
+	tests := map[string]struct {
+		bmc     map[string]any
+		wantErr bool
+	}{
+		"host only":                    {bmc: map[string]any{}},
+		"prefer":                       {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Prefer", "providers": []any{"Redfish", "IPMITool"}}}},
+		"only":                         {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"HomeAssistant"}}}},
+		"selection without policy":     {bmc: map[string]any{"providerSelection": map[string]any{"providers": []any{"Redfish"}}}, wantErr: true},
+		"selection without providers":  {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{}}}, wantErr: true},
+		"repeated provider":            {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"Redfish", "Redfish"}}}, wantErr: true},
+		"bmclib provider name":         {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"gofish"}}}, wantErr: true},
+		"ca certificates":              {bmc: map[string]any{"tls": map[string]any{"caCertificatePEMConfigMapRef": caRef}}},
+		"verification disabled":        {bmc: map[string]any{"tls": map[string]any{"verificationDisabled": true}}},
+		"ca with verification off":     {bmc: map[string]any{"tls": map[string]any{"caCertificatePEMConfigMapRef": caRef, "verificationDisabled": true}}, wantErr: true},
+		"redfish port out of range":    {bmc: map[string]any{"providerOptions": map[string]any{"redfish": map[string]any{"port": int64(70000)}}}, wantErr: true},
+		"ipmitool port in range":       {bmc: map[string]any{"providerOptions": map[string]any{"ipmiTool": map[string]any{"port": int64(623)}}}},
+		"options for unselected works": {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"IPMITool"}}, "providerOptions": map[string]any{"redfish": map[string]any{"port": int64(443)}}}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			tt.bmc["host"] = "192.0.2.1"
+			if errs := validate(map[string]any{"spec": map[string]any{"bmc": tt.bmc}}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestWorkflowTaskTargets(t *testing.T) {
 	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
 	agent := func(id, key string) map[string]any {

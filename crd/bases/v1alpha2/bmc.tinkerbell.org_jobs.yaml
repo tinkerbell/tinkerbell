@@ -65,13 +65,10 @@ spec:
                     description: Host is the IP address or hostname of the BMC.
                     minLength: 1
                     type: string
-                  insecureTLS:
-                    description: |-
-                      InsecureTLS indicates whether to skip TLS certificate verification when connecting to the BMC.
-                      Unset is equivalent to false.
-                    type: boolean
                   providerOptions:
-                    description: ProviderOptions contains provider specific options.
+                    description: |-
+                      ProviderOptions contains provider specific options. Options for a provider configure it only;
+                      ProviderSelection decides whether it is tried.
                     properties:
                       homeAssistant:
                         description: HomeAssistant contains the options to customize
@@ -105,11 +102,13 @@ spec:
                           port:
                             description: Port that intelAMT will use for calls.
                             format: int32
+                            maximum: 65535
+                            minimum: 1
                             type: integer
                         type: object
-                      ipmitool:
-                        description: IPMITOOL contains the options to customize the
-                          Ipmitool provider.
+                      ipmiTool:
+                        description: IPMITool contains the options to customize the
+                          IPMITool provider.
                         properties:
                           cipherSuite:
                             description: CipherSuite that ipmitool will use for calls.
@@ -117,21 +116,10 @@ spec:
                           port:
                             description: Port that ipmitool will use for calls.
                             format: int32
+                            maximum: 65535
+                            minimum: 1
                             type: integer
                         type: object
-                      preferredOrder:
-                        description: |-
-                          PreferredOrder allows customizing the order that BMC providers are called.
-                          Providers added to this list will be moved to the front of the default order.
-                          Provider names are case insensitive.
-                          The default order is: ipmitool, asrockrack, gofish, intelamt, dell, supermicro, openbmc.
-                        items:
-                          description: ProviderName is the bmclib specific provider
-                            name. Names are case insensitive.
-                          pattern: (?i)^(ipmitool|asrockrack|gofish|IntelAMT|dell|supermicro|openbmc)$
-                          type: string
-                        type: array
-                        x-kubernetes-list-type: atomic
                       redfish:
                         description: Redfish contains the options to customize the
                           Redfish provider.
@@ -146,6 +134,8 @@ spec:
                           port:
                             description: Port that redfish will use for calls.
                             format: int32
+                            maximum: 65535
+                            minimum: 1
                             type: integer
                           systemName:
                             description: |-
@@ -269,6 +259,80 @@ spec:
                         - consumerURL
                         type: object
                     type: object
+                  providerSelection:
+                    description: |-
+                      ProviderSelection is which bmclib providers are tried, and in what order.
+                      Unset means every provider, in bmclib's default order.
+                    properties:
+                      policy:
+                        description: Policy is how Providers are used.
+                        enum:
+                        - Prefer
+                        - Only
+                        type: string
+                      providers:
+                        description: Providers are the providers to try, in order.
+                        items:
+                          description: ProviderName is the name of a bmclib provider.
+                          enum:
+                          - ASRockRack
+                          - Compal
+                          - Dell
+                          - HomeAssistant
+                          - IntelAMT
+                          - IPMI
+                          - IPMITool
+                          - Lenovo
+                          - OpenBMC
+                          - Redfish
+                          - RPC
+                          - Supermicro
+                          type: string
+                        maxItems: 12
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: providers must not repeat
+                          rule: self.all(p, self.exists_one(q, q == p))
+                    required:
+                    - policy
+                    - providers
+                    type: object
+                  tls:
+                    description: |-
+                      TLS is how the BMC's TLS certificate is verified.
+                      Unset means it is verified against the system's trusted CAs.
+                    properties:
+                      caCertificatePEMConfigMapRef:
+                        description: |-
+                          CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                          object that holds the connection, that holds the PEM-encoded CA certificates to verify the
+                          BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
+                          secret, so it lives in a ConfigMap rather than a Secret.
+                        properties:
+                          key:
+                            description: Key within the ConfigMap's data.
+                            minLength: 1
+                            type: string
+                          name:
+                            description: Name of the ConfigMap.
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      verificationDisabled:
+                        description: |-
+                          VerificationDisabled, when true, skips verifying the BMC's certificate.
+                          Unset is equivalent to false.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: caCertificatePEMConfigMapRef can't be set when verificationDisabled
+                        is true
+                      rule: '!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))'
                 required:
                 - host
                 type: object

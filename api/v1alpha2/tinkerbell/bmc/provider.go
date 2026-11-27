@@ -4,32 +4,32 @@ import (
 	"net/http"
 )
 
+// Provider names. Each maps to a bmclib provider: Redfish to gofish, IPMI to ipmi, IPMITool to
+// ipmitool, and the rest to the lowercase form of their name.
 const (
-	ProviderNameIPMITool   ProviderName = "ipmitool"
-	ProviderNameAsrockRack ProviderName = "asrockrack"
-	ProviderNameGofish     ProviderName = "gofish"
-	ProviderNameIntelAMT   ProviderName = "IntelAMT"
-	ProviderNameDell       ProviderName = "dell"
-	ProviderNameSupermicro ProviderName = "supermicro"
-	ProviderNameOpenBMC    ProviderName = "openbmc"
+	ProviderNameASRockRack    ProviderName = "ASRockRack"
+	ProviderNameCompal        ProviderName = "Compal"
+	ProviderNameDell          ProviderName = "Dell"
+	ProviderNameHomeAssistant ProviderName = "HomeAssistant"
+	ProviderNameIntelAMT      ProviderName = "IntelAMT"
+	ProviderNameIPMI          ProviderName = "IPMI"
+	ProviderNameIPMITool      ProviderName = "IPMITool"
+	ProviderNameLenovo        ProviderName = "Lenovo"
+	ProviderNameOpenBMC       ProviderName = "OpenBMC"
+	ProviderNameRedfish       ProviderName = "Redfish"
+	ProviderNameRPC           ProviderName = "RPC"
+	ProviderNameSupermicro    ProviderName = "Supermicro"
 )
 
 // ProviderOptions holds provider specific configurable options.
 type ProviderOptions struct {
-	// PreferredOrder allows customizing the order that BMC providers are called.
-	// Providers added to this list will be moved to the front of the default order.
-	// Provider names are case insensitive.
-	// The default order is: ipmitool, asrockrack, gofish, intelamt, dell, supermicro, openbmc.
-	// +optional
-	// +listType=atomic
-	PreferredOrder []ProviderName `json:"preferredOrder,omitempty"`
 	// IntelAMT contains the options to customize the IntelAMT provider.
 	// +optional
 	IntelAMT *IntelAMTOptions `json:"intelAMT,omitempty"`
 
-	// IPMITOOL contains the options to customize the Ipmitool provider.
+	// IPMITool contains the options to customize the IPMITool provider.
 	// +optional
-	IPMITOOL *IPMITOOLOptions `json:"ipmitool,omitempty"`
+	IPMITool *IPMITOOLOptions `json:"ipmiTool,omitempty"`
 
 	// Redfish contains the options to customize the Redfish provider.
 	// +optional
@@ -44,8 +44,8 @@ type ProviderOptions struct {
 	HomeAssistant *HomeAssistantOptions `json:"homeAssistant,omitempty"`
 }
 
-// ProviderName is the bmclib specific provider name. Names are case insensitive.
-// +kubebuilder:validation:Pattern=(?i)^(ipmitool|asrockrack|gofish|IntelAMT|dell|supermicro|openbmc)$
+// ProviderName is the name of a bmclib provider.
+// +kubebuilder:validation:Enum=ASRockRack;Compal;Dell;HomeAssistant;IntelAMT;IPMI;IPMITool;Lenovo;OpenBMC;Redfish;RPC;Supermicro
 type ProviderName string
 
 func (p ProviderName) String() string {
@@ -66,6 +66,8 @@ type HomeAssistantOptions struct {
 // RedfishOptions contains the redfish provider specific options.
 type RedfishOptions struct {
 	// Port that redfish will use for calls.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port int32 `json:"port,omitempty"`
 	// UseBasicAuth for redfish calls. The default is false which means token based auth is used.
@@ -87,6 +89,8 @@ type RedfishOptions struct {
 // IPMITOOLOptions contains the ipmitool provider specific options.
 type IPMITOOLOptions struct {
 	// Port that ipmitool will use for calls.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port int32 `json:"port,omitempty"`
 	// CipherSuite that ipmitool will use for calls.
@@ -97,6 +101,8 @@ type IPMITOOLOptions struct {
 // IntelAMTOptions contains the intelAMT provider specific options.
 type IntelAMTOptions struct {
 	// Port that intelAMT will use for calls.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	Port int32 `json:"port,omitempty"`
 

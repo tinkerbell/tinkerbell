@@ -57,15 +57,65 @@ type Connection struct {
 	// +required
 	Host string `json:"host"`
 
-	// InsecureTLS indicates whether to skip TLS certificate verification when connecting to the BMC.
-	// Unset is equivalent to false.
-	// +optional
-	InsecureTLS *bool `json:"insecureTLS,omitempty"`
-
-	// ProviderOptions contains provider specific options.
+	// ProviderOptions contains provider specific options. Options for a provider configure it only;
+	// ProviderSelection decides whether it is tried.
 	// +optional
 	ProviderOptions *ProviderOptions `json:"providerOptions,omitempty"`
+
+	// ProviderSelection is which bmclib providers are tried, and in what order.
+	// Unset means every provider, in bmclib's default order.
+	// +optional
+	ProviderSelection *ProviderSelection `json:"providerSelection,omitempty"`
+
+	// TLS is how the BMC's TLS certificate is verified.
+	// Unset means it is verified against the system's trusted CAs.
+	// +optional
+	TLS *TLS `json:"tls,omitempty"`
 }
+
+// TLS is how a connection verifies a BMC's TLS certificate.
+// +kubebuilder:validation:XValidation:rule="!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))",message="caCertificatePEMConfigMapRef can't be set when verificationDisabled is true"
+type TLS struct {
+	// CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+	// object that holds the connection, that holds the PEM-encoded CA certificates to verify the
+	// BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
+	// secret, so it lives in a ConfigMap rather than a Secret.
+	// +optional
+	CACertificatePEMConfigMapRef *ConfigMapKeyReference `json:"caCertificatePEMConfigMapRef,omitempty"`
+
+	// VerificationDisabled, when true, skips verifying the BMC's certificate.
+	// Unset is equivalent to false.
+	// +optional
+	VerificationDisabled *bool `json:"verificationDisabled,omitempty"`
+}
+
+// ProviderSelection is which bmclib providers a connection tries, and in what order.
+type ProviderSelection struct {
+	// Policy is how Providers are used.
+	// +required
+	Policy ProviderSelectionPolicy `json:"policy"`
+
+	// Providers are the providers to try, in order.
+	// +required
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=12
+	// +kubebuilder:validation:XValidation:rule="self.all(p, self.exists_one(q, q == p))",message="providers must not repeat"
+	Providers []ProviderName `json:"providers"`
+}
+
+// ProviderSelectionPolicy is how a ProviderSelection's Providers are used.
+// +kubebuilder:validation:Enum=Prefer;Only
+type ProviderSelectionPolicy string
+
+const (
+	// ProviderSelectionPolicyPrefer tries Providers first, in order, then every other provider in
+	// bmclib's default order.
+	ProviderSelectionPolicyPrefer ProviderSelectionPolicy = "Prefer"
+
+	// ProviderSelectionPolicyOnly tries only Providers, in order.
+	ProviderSelectionPolicyOnly ProviderSelectionPolicy = "Only"
+)
 
 type ConditionType string
 

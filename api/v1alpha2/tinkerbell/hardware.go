@@ -1,6 +1,7 @@
 package tinkerbell
 
 import (
+	"github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -45,9 +46,9 @@ type HardwareSpec struct {
 	// +optional
 	Auto *AutoCapabilities `json:"auto,omitempty"`
 
-	// BMC contains connection and configuration data for the BMC (Baseboard Management Controller) of this Hardware.
+	// BMC is how to connect to the Hardware's BMC (Baseboard Management Controller).
 	// +optional
-	BMC *BMC `json:"bmc,omitempty"`
+	BMC *bmc.Connection `json:"bmc,omitempty"`
 
 	// BootMode is the firmware interface the Hardware boots with. One of UEFI or BIOS.
 	// +kubebuilder:default=UEFI
