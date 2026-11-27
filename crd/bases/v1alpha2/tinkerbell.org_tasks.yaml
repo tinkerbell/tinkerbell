@@ -127,14 +127,15 @@ spec:
                       description: |-
                         Retries is the number of times the Action should be run until completed successfully.
                         Zero value means no retries.
+                      format: int32
                       minimum: 0
                       type: integer
                     timeoutSeconds:
                       description: |-
-                        TimeoutSeconds is the total number of seconds the Action is allowed to run without completing
-                        before marking it as timed out.
-                        This includes all retries.
+                        TimeoutSeconds is how long the Action may run before it fails, including all retries.
+                        Unset means no limit.
                       format: int64
+                      minimum: 1
                       type: integer
                     volumes:
                       description: Volumes defines the volumes that will be mounted

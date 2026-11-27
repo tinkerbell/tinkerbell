@@ -143,22 +143,35 @@ type WorkflowConfig struct {
 	// +optional
 	References map[string]Reference `json:"references,omitempty"`
 
-	// TimeoutSeconds is the duration in seconds before the Workflow times out.
+	// TimeoutSeconds is how long the created Workflow may run before it fails.
+	// It maps to WorkflowSpec.TimeoutSeconds.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// Tasks defines the Tasks created in the Workflow.
+	// +listType=map
+	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=32
 	Tasks []WorkflowTaskConfig `json:"tasks,omitempty"`
 }
 
-// WorkflowTaskConfig defines a Task entry for auto-created Workflows.
+// WorkflowTaskConfig defines a Workflow Task for auto-created Workflows.
 type WorkflowTaskConfig struct {
+	// Name identifies the Workflow Task within the created Workflow. It must be unique among the Workflow's Tasks.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
+
 	// Extra configuration that is applied to this specific Task.
 	// +optional
 	Extra *Extra `json:"extra,omitempty"`
 
-	// TimeoutSeconds is the duration before a Task time out is reached.
-	// A zero or nil value means no timeout.
+	// TimeoutSeconds is how long this Workflow Task may run before it fails.
+	// It maps to WorkflowTask.TimeoutSeconds.
+	// +kubebuilder:validation:Minimum=1
 	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 

@@ -1,6 +1,6 @@
 # v1alpha2 Templating
 
-When a Workflow Task is rendered, Tinkerbell renders the Hardware, Workflow, and Task involved. A Task is rendered when the Workflow is created, or, with `render: OnCheckIn`, when the Task's Agent checks in (see [Rendering order](#rendering-order)). Each of these objects can be templated, and each has access to a fixed set of data sources. This document describes the available data sources, how to refer to them, the order in which objects are rendered, and the constraints on their usage.
+When a Workflow Task is rendered, Tinkerbell renders the Hardware, Workflow, and Task involved. A Task is rendered when the Workflow is created, or, with `renderPolicy: OnCheckIn`, when the Task's Agent checks in (see [Rendering order](#rendering-order)). Each of these objects can be templated, and each has access to a fixed set of data sources. This document describes the available data sources, how to refer to them, the order in which objects are rendered, and the constraints on their usage.
 
 ## Background
 
@@ -266,7 +266,7 @@ Objects are rendered in a fixed order so that any object referencing an earlier 
 2. **`Workflow`** is rendered next. It can reference `.workflow` (self), `.references`, and the already-rendered `.hardware`.
 3. **`Task`** is rendered last. It can reference `.task` (self), `.references`, the already-rendered `.hardware`, and the already-rendered `.workflow`.
 
-This order applies each time a Task is rendered. A Task with `render: OnCreate`, the default, is rendered when the Workflow is created. A Task with `render: OnCheckIn` is rendered when its Agent checks in, so the `Hardware` and `Workflow` it reads, including their references, are rendered again at that point and reflect their values then.
+This order applies each time a Task is rendered. A Task with `renderPolicy: OnCreate`, the default, is rendered when the Workflow is created. A Task with `renderPolicy: OnCheckIn` is rendered when its Agent checks in, so the `Hardware` and `Workflow` it reads, including their references, are rendered again at that point and reflect their values then.
 
 Two consequences of this ordering:
 

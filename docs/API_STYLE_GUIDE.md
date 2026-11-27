@@ -8,6 +8,7 @@ They build on the Kubernetes API conventions [1], which apply wherever this guid
    - Initialisms keep their Go spelling in JSON: `lookupID`, `isoURL`. This deviates from the conventions, which lowercase them (`lookupId`)
    - Don't abbreviate: `serialNumber`, not `serialNum`
    - Durations are integers with the unit in the name: `leaseTimeSeconds`
+     - A limit on how long something may run before it fails is named `timeoutSeconds`, as in workflow engines, although the conventions prefer `fooDeadlineSeconds` for limits on completion. Workflows, Workflow Tasks, Actions and BMC operations run once to completion, and their authors know the limit as a timeout. The doc comment says when the time starts
 2. Integers are `int32` or `int64`; never `int` or unsigned types
 3. Every field is marked `+optional` or `+required`. Optional structs are pointers
 4. Every list has a `+listType`. Status conditions are `[]metav1.Condition` with `+listType=map` and `+listMapKey=type`

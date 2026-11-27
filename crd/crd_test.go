@@ -15,6 +15,7 @@ import (
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	structuraldefaulting "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
+	structurallisttype "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	apiservervalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -132,6 +133,7 @@ func newCRValidator(t *testing.T, version, name string) func(obj map[string]any)
 	return func(obj map[string]any) field.ErrorList {
 		structuraldefaulting.Default(obj, s)
 		errs := apiservervalidation.ValidateCustomResource(nil, obj, schemaValidator)
+		errs = append(errs, structurallisttype.ValidateListSetsAndMaps(nil, s, obj)...)
 		celErrs, _ := celValidator.Validate(context.Background(), field.NewPath(""), s, obj, nil, celconfig.RuntimeCELCostBudget)
 		return append(errs, celErrs...)
 	}
@@ -228,12 +230,13 @@ func TestWorkflowTaskTargets(t *testing.T) {
 		"agentID without agents":    {task: map[string]any{"agentID": "switch-1"}, wantErr: true},
 		"bootOptions on agent task": {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "bootOptions": map[string]any{"toggleNetboot": true}}, wantErr: true},
 		"hardwareRef without name":  {task: map[string]any{"hardwareRef": map[string]any{}}, wantErr: true},
-		"OnCheckIn on agent task":   {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "render": "OnCheckIn"}},
-		"unknown render":            {task: map[string]any{"hardwareRef": hardwareRef, "render": "Later"}, wantErr: true},
+		"OnCheckIn on agent task":   {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "renderPolicy": "OnCheckIn"}},
+		"unknown renderPolicy":      {task: map[string]any{"hardwareRef": hardwareRef, "renderPolicy": "Later"}, wantErr: true},
 		"invalid agent public key":  {agents: []any{agent("switch-1", "not-a-key")}, task: map[string]any{"agentID": "switch-1"}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			tt.task["name"] = "entry"
 			tt.task["taskRef"] = map[string]any{"name": "example"}
 			spec := map[string]any{"tasks": []any{tt.task}}
 			if tt.agents != nil {
@@ -247,6 +250,7 @@ func TestWorkflowTaskTargets(t *testing.T) {
 
 	t.Run("boot-only task built in Go", func(t *testing.T) {
 		task := v1alpha2.WorkflowTask{
+			Name:        "boot-only",
 			HardwareRef: &v1alpha2.SimpleReference{Name: "machine1"},
 			BootOptions: &v1alpha2.BootOptions{ToggleNetboot: true},
 		}
@@ -263,13 +267,41 @@ func TestWorkflowTaskTargets(t *testing.T) {
 		}
 	})
 
-	t.Run("render defaults to OnCreate", func(t *testing.T) {
-		task := map[string]any{"hardwareRef": hardwareRef, "taskRef": map[string]any{"name": "example"}}
+	t.Run("renderPolicy defaults to OnCreate", func(t *testing.T) {
+		task := map[string]any{"name": "entry", "hardwareRef": hardwareRef, "taskRef": map[string]any{"name": "example"}}
 		if errs := validate(map[string]any{"spec": map[string]any{"tasks": []any{task}}}); len(errs) > 0 {
 			t.Fatalf("unexpected errors: %v", errs)
 		}
-		if got := task["render"]; got != "OnCreate" {
-			t.Errorf("render = %v, want OnCreate", got)
+		if got := task["renderPolicy"]; got != "OnCreate" {
+			t.Errorf("renderPolicy = %v, want OnCreate", got)
 		}
 	})
+}
+
+func TestWorkflowTaskNames(t *testing.T) {
+	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	entry := func(name string) map[string]any {
+		e := map[string]any{"hardwareRef": map[string]any{"name": "machine1"}, "taskRef": map[string]any{"name": "example"}}
+		if name != "" {
+			e["name"] = name
+		}
+		return e
+	}
+
+	tests := map[string]struct {
+		tasks   []any
+		wantErr bool
+	}{
+		"unique names":    {tasks: []any{entry("prepare"), entry("provision")}},
+		"duplicate names": {tasks: []any{entry("provision"), entry("provision")}, wantErr: true},
+		"missing name":    {tasks: []any{entry("")}, wantErr: true},
+		"not a DNS label": {tasks: []any{entry("Provision_1")}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if errs := validate(map[string]any{"spec": map[string]any{"tasks": tt.tasks}}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
 }

@@ -28,7 +28,8 @@ spec:
               version: "v1"
           timeoutSeconds: 600
           tasks:
-            - extra:
+            - name: "example"
+              extra:
                 env:
                   TASK_ENV: task_value
                 templateMap:

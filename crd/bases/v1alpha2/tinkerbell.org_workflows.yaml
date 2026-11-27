@@ -204,8 +204,8 @@ spec:
               tasks:
                 description: Tasks that are run as part of the Workflow.
                 items:
-                  description: WorkflowTask defines a Task entry within a Workflow,
-                    binding a Task definition to an Agent and Hardware.
+                  description: WorkflowTask defines a Workflow Task, an item of a
+                    Workflow's tasks that runs a Task on an Agent or Hardware.
                   properties:
                     agentID:
                       description: |-
@@ -723,10 +723,17 @@ spec:
                       required:
                       - name
                       type: object
-                    render:
+                    name:
+                      description: Name identifies the Workflow Task within the Workflow.
+                        It must be unique among the Workflow's Tasks.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    renderPolicy:
                       default: OnCreate
                       description: |-
-                        Render picks when the Task is rendered. OnCheckIn renders the Task, along with the
+                        RenderPolicy picks when the Task is rendered. OnCheckIn renders the Task, along with the
                         Hardware and Workflow it reads, when the Task's Agent checks in.
                       enum:
                       - OnCreate
@@ -746,10 +753,14 @@ spec:
                       type: object
                     timeoutSeconds:
                       description: |-
-                        TimeoutSeconds is the duration before a Task time out is reached.
-                        A zero or nil value means no timeout.
+                        TimeoutSeconds is how long this Workflow Task may run before it fails. The time starts when its
+                        boot operations start, or when an Agent picks up its Task if it has none, and includes
+                        retries and the boot operations that run after the Task. Unset means no limit.
                       format: int64
+                      minimum: 1
                       type: integer
+                  required:
+                  - name
                   type: object
                   x-kubernetes-validations:
                   - message: exactly one of agentID or hardwareRef must be specified
@@ -758,11 +769,16 @@ spec:
                     rule: '!has(self.bootOptions) || has(self.hardwareRef)'
                 maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               timeoutSeconds:
                 description: |-
-                  TimeoutSeconds is the duration before a Workflow time out is reached.
-                  A zero or nil value means no timeout.
+                  TimeoutSeconds is how long the Workflow may run before it fails. The time starts when the
+                  Workflow first acts, by running a Workflow Task's boot operations or by an Agent picking up a
+                  Task, and includes all boot operations and retries. Unset means no limit.
                 format: int64
+                minimum: 1
                 type: integer
               vars:
                 additionalProperties:
@@ -1059,14 +1075,15 @@ spec:
                             description: |-
                               Retries is the number of times the Action should be run until completed successfully.
                               Zero value means no retries.
+                            format: int32
                             minimum: 0
                             type: integer
                           timeoutSeconds:
                             description: |-
-                              TimeoutSeconds is the total number of seconds the Action is allowed to run without completing
-                              before marking it as timed out.
-                              This includes all retries.
+                              TimeoutSeconds is how long the Action may run before it fails, including all retries.
+                              Unset means no limit.
                             format: int64
+                            minimum: 1
                             type: integer
                           volumes:
                             description: Volumes defines the volumes that will be

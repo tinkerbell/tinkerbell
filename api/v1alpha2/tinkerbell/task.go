@@ -114,11 +114,12 @@ type Action struct {
 	// Retries is the number of times the Action should be run until completed successfully.
 	// Zero value means no retries.
 	// +kubebuilder:validation:Minimum=0
-	Retries int `json:"retries,omitempty,omitzero" yaml:"retries,omitempty,omitzero"`
+	Retries *int32 `json:"retries,omitempty,omitzero" yaml:"retries,omitempty,omitzero"`
 
-	// TimeoutSeconds is the total number of seconds the Action is allowed to run without completing
-	// before marking it as timed out.
-	// This includes all retries.
+	// TimeoutSeconds is how long the Action may run before it fails, including all retries.
+	// Unset means no limit.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty,omitzero" yaml:"timeoutSeconds,omitempty,omitzero"`
 
 	// Background or Detach indicates that the Action should be run in the background and not block the execution of other Actions.
@@ -126,7 +127,7 @@ type Action struct {
 	// Then the Action will be run in the background and move on to the next Action immediately without waiting for completion.
 	// This is useful for Actions that do things like kexec, reboot, or power off a machine.
 	// +optional
-	Background bool `json:"background,omitempty,omitzero" yaml:"background,omitempty,omitzero"`
+	Background *bool `json:"background,omitempty,omitzero" yaml:"background,omitempty,omitzero"`
 
 	// PrivilegedModeDisabled indicates whether the Action should run in privileged mode or not.
 	// default is false, meaning privileged mode is enabled by default.

@@ -76,12 +76,16 @@ type WorkflowSpec struct {
 	// +optional
 	References map[string]Reference `json:"references,omitempty"`
 
-	// TimeoutSeconds is the duration before a Workflow time out is reached.
-	// A zero or nil value means no timeout.
+	// TimeoutSeconds is how long the Workflow may run before it fails. The time starts when the
+	// Workflow first acts, by running a Workflow Task's boot operations or by an Agent picking up a
+	// Task, and includes all boot operations and retries. Unset means no limit.
+	// +kubebuilder:validation:Minimum=1
 	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// Tasks that are run as part of the Workflow.
+	// +listType=map
+	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=32
 	Tasks []WorkflowTask `json:"tasks,omitempty"`
 
@@ -145,21 +149,28 @@ const (
 	RenderPolicyOnCheckIn RenderPolicy = "OnCheckIn"
 )
 
-// WorkflowTask defines a Task entry within a Workflow, binding a Task definition to an Agent and Hardware.
+// WorkflowTask defines a Workflow Task, an item of a Workflow's tasks that runs a Task on an Agent or Hardware.
 // +kubebuilder:validation:XValidation:rule="has(self.agentID) != has(self.hardwareRef)",message="exactly one of agentID or hardwareRef must be specified"
 // +kubebuilder:validation:XValidation:rule="!has(self.bootOptions) || has(self.hardwareRef)",message="bootOptions requires hardwareRef"
 type WorkflowTask struct {
+	// Name identifies the Workflow Task within the Workflow. It must be unique among the Workflow's Tasks.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
+
 	// AgentID is the ID of the Workflow-scoped Agent, from spec.agents, that runs this Task.
 	// Mutually exclusive with HardwareRef.
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	AgentID string `json:"agentID,omitempty"`
 
-	// Render picks when the Task is rendered. OnCheckIn renders the Task, along with the
+	// RenderPolicy picks when the Task is rendered. OnCheckIn renders the Task, along with the
 	// Hardware and Workflow it reads, when the Task's Agent checks in.
 	// +kubebuilder:default=OnCreate
 	// +optional
-	Render RenderPolicy `json:"render,omitempty"`
+	RenderPolicy RenderPolicy `json:"renderPolicy,omitempty"`
 
 	// Extra configuration that is applied to this specific Task.
 	// +optional
@@ -175,8 +186,10 @@ type WorkflowTask struct {
 	// +optional
 	BootOptions *BootOptions `json:"bootOptions,omitempty,omitzero"`
 
-	// TimeoutSeconds is the duration before a Task time out is reached.
-	// A zero or nil value means no timeout.
+	// TimeoutSeconds is how long this Workflow Task may run before it fails. The time starts when its
+	// boot operations start, or when an Agent picks up its Task if it has none, and includes
+	// retries and the boot operations that run after the Task. Unset means no limit.
+	// +kubebuilder:validation:Minimum=1
 	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 

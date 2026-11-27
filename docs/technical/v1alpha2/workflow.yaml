@@ -28,12 +28,14 @@ spec:
       resource: "secrets"
       version: "v1"
   tasks:
-    - agentID: "switch-agent-1"
-      render: "OnCreate"
+    - name: "move-switch-port"
+      agentID: "switch-agent-1"
+      renderPolicy: "OnCreate"
       taskRef:
         name: "move-switch-port"
       timeoutSeconds: 600
-    - bootOptions:
+    - name: "provision"
+      bootOptions:
         toggleNetboot: true
         #isoURL: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
         #isoURL can be templated, for example:
@@ -118,7 +120,7 @@ spec:
           - "/etc/data3:/data4:ro"
       hardwareRef:
         name: "example"
-      render: "OnCheckIn"
+      renderPolicy: "OnCheckIn"
       taskRef:
         name: "example"
       timeoutSeconds: 600

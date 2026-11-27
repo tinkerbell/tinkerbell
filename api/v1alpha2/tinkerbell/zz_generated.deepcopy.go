@@ -72,9 +72,19 @@ func (in *Action) DeepCopyInto(out *Action) {
 		copy(*out, *in)
 	}
 	out.Namespaces = in.Namespaces
+	if in.Retries != nil {
+		in, out := &in.Retries, &out.Retries
+		*out = new(int32)
+		**out = **in
+	}
 	if in.TimeoutSeconds != nil {
 		in, out := &in.TimeoutSeconds, &out.TimeoutSeconds
 		*out = new(int64)
+		**out = **in
+	}
+	if in.Background != nil {
+		in, out := &in.Background, &out.Background
+		*out = new(bool)
 		**out = **in
 	}
 	if in.PrivilegedModeDisabled != nil {

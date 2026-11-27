@@ -923,8 +923,8 @@ spec:
                               description: Tasks defines the Tasks created in the
                                 Workflow.
                               items:
-                                description: WorkflowTaskConfig defines a Task entry
-                                  for auto-created Workflows.
+                                description: WorkflowTaskConfig defines a Workflow
+                                  Task for auto-created Workflows.
                                 properties:
                                   extra:
                                     description: Extra configuration that is applied
@@ -959,6 +959,14 @@ spec:
                                           type: string
                                         type: array
                                     type: object
+                                  name:
+                                    description: Name identifies the Workflow Task
+                                      within the created Workflow. It must be unique
+                                      among the Workflow's Tasks.
+                                    maxLength: 63
+                                    minLength: 1
+                                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                    type: string
                                   taskRef:
                                     description: TaskRef is the Task to run.
                                     properties:
@@ -971,17 +979,25 @@ spec:
                                     type: object
                                   timeoutSeconds:
                                     description: |-
-                                      TimeoutSeconds is the duration before a Task time out is reached.
-                                      A zero or nil value means no timeout.
+                                      TimeoutSeconds is how long this Workflow Task may run before it fails.
+                                      It maps to WorkflowTask.TimeoutSeconds.
                                     format: int64
+                                    minimum: 1
                                     type: integer
+                                required:
+                                - name
                                 type: object
                               maxItems: 32
                               type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
                             timeoutSeconds:
-                              description: TimeoutSeconds is the duration in seconds
-                                before the Workflow times out.
+                              description: |-
+                                TimeoutSeconds is how long the created Workflow may run before it fails.
+                                It maps to WorkflowSpec.TimeoutSeconds.
                               format: int64
+                              minimum: 1
                               type: integer
                           type: object
                         rules:
