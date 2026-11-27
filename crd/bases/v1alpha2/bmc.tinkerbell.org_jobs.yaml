@@ -308,19 +308,27 @@ spec:
                           type: boolean
                         name:
                           description: |-
-                            Name is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
-                            disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
-                            presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
-                            where it is an optical device.
+                            Name is the device to set as the first boot device. To boot virtual media, use the device the
+                            BMC presents it as, for example USBCDROM on some Supermicro, USB on NVIDIA's OpenBMC (GB200)
+                            and CDROM where it is an optical device.
+                          enum:
+                          - PXE
+                          - Disk
+                          - BIOS
+                          - CDROM
+                          - Safe
+                          - USB
+                          - USBCDROM
+                          - UEFIHTTP
                           type: string
                         persistent:
                           description: Persistent indicates whether the boot device
                             should be set persistently as the first boot device.
                           type: boolean
                       type: object
-                    networkBootConfig:
+                    networkBoot:
                       description: |-
-                        NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                        NetworkBoot enables/disables network boot protocol capabilities (UEFI HTTP Boot,
                         legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
                         image from. Support for the specific BMC vendor is implemented in bmclib.
                       minProperties: 1
@@ -355,16 +363,15 @@ spec:
                             legacy PXE boot capability.
                           type: boolean
                       type: object
-                    powerAction:
-                      description: PowerAction represents a baseboard management power
-                        operation.
+                    power:
+                      description: Power represents a baseboard management power operation.
                       enum:
-                      - "on"
-                      - "off"
-                      - soft
-                      - status
-                      - cycle
-                      - reset
+                      - "On"
+                      - HardOff
+                      - SoftOff
+                      - Status
+                      - Cycle
+                      - Reset
                       type: string
                     secureBoot:
                       description: |-
@@ -467,12 +474,13 @@ spec:
                       type: object
                     timeoutSeconds:
                       description: |-
-                        TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
-                        If not defined, the default from the runtime is used.
+                        TimeoutSeconds is how long the operation may run before it fails.
+                        Unset means the runtime's default.
                       format: int64
+                      minimum: 1
                       type: integer
-                    virtualMediaAction:
-                      description: VirtualMediaAction represents a baseboard management
+                    virtualMedia:
+                      description: VirtualMedia represents a baseboard management
                         virtual media insert/eject.
                       properties:
                         kind:
@@ -488,10 +496,10 @@ spec:
                       type: object
                   type: object
                   x-kubernetes-validations:
-                  - message: exactly one of powerAction, bootDevice, virtualMediaAction,
-                      networkBootConfig, or secureBoot must be specified
-                    rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
-                      ? 1 : 0) + (has(self.virtualMediaAction) ? 1 : 0) + (has(self.networkBootConfig)
+                  - message: exactly one of power, bootDevice, virtualMedia, networkBoot,
+                      or secureBoot must be specified
+                    rule: '(has(self.power) ? 1 : 0) + (has(self.bootDevice) ? 1 :
+                      0) + (has(self.virtualMedia) ? 1 : 0) + (has(self.networkBoot)
                       ? 1 : 0) + (has(self.secureBoot) ? 1 : 0) == 1'
                 maxItems: 32
                 minItems: 1

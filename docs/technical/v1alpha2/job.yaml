@@ -55,17 +55,17 @@ spec:
   #        customRequestPayload: '{"custom": "payload"}'
   #        dotPath: "object.data.body"
   operations:
-    - powerAction: "off"
+    - power: "HardOff"
       timeoutSeconds: 600
     - bootDevice:
-        name: "pxe"
+        name: "PXE"
         persistent: false
         efiBoot: true
-    - powerAction: "on"
-    #- virtualMediaAction:
+    - power: "On"
+    #- virtualMedia:
     #    mediaURL: "https://example.com/firmware.iso"
     #    kind: "CD"
-    #- networkBootConfig:
+    #- networkBoot:
     #    pxeBootEnabled: false
     #    httpBootEnabled: true
     #    httpBootURL: "https://example.com/boot/bootx64.efi"

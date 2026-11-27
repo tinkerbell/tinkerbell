@@ -164,10 +164,13 @@ func TestBMCJobOperationsExactlyOne(t *testing.T) {
 		operation map[string]any
 		wantErr   bool
 	}{
-		"networkBootConfig only": {operation: map[string]any{"networkBootConfig": map[string]any{"pxeBootEnabled": true}}},
+		"networkBoot only":       {operation: map[string]any{"networkBoot": map[string]any{"pxeBootEnabled": true}}},
 		"secureBoot only":        {operation: map[string]any{"secureBoot": map[string]any{"enable": true}}},
-		"two operations":         {operation: map[string]any{"powerAction": "on", "secureBoot": map[string]any{"enable": true}}, wantErr: true},
+		"two operations":         {operation: map[string]any{"power": "On", "secureBoot": map[string]any{"enable": true}}, wantErr: true},
 		"no operation":           {operation: map[string]any{"timeoutSeconds": int64(10)}, wantErr: true},
+		"legacy lowercase power": {operation: map[string]any{"power": "on"}, wantErr: true},
+		"boot device":            {operation: map[string]any{"bootDevice": map[string]any{"name": "USBCDROM"}}},
+		"bmclib boot device":     {operation: map[string]any{"bootDevice": map[string]any{"name": "usb_cdrom"}}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -327,7 +330,7 @@ func TestWorkflowTaskNames(t *testing.T) {
 func TestWorkflowTaskBoot(t *testing.T) {
 	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
 	iso := map[string]any{"url": "https://example.com/captain.iso"}
-	custom := map[string]any{"preOperations": []any{map[string]any{"powerAction": "on"}}}
+	custom := map[string]any{"preOperations": []any{map[string]any{"power": "On"}}}
 
 	tests := map[string]struct {
 		boot    map[string]any

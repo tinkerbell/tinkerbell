@@ -45,17 +45,17 @@ spec:
         #  url: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
         custom:
           preOperations:
-            - powerAction: "off"
+            - power: "HardOff"
               timeoutSeconds: 30
-            - virtualMediaAction:
+            - virtualMedia:
                 mediaURL: "https://example.com/captain.iso"
                 kind: "CD"
               timeoutSeconds: 60
             - bootDevice:
-                name: "cdrom" # pxe, disk, bios, cdrom, safe
+                name: "CDROM" # PXE, Disk, BIOS, CDROM, Safe, USB, USBCDROM, UEFIHTTP
                 persistent: false
                 efiBoot: true
-            #- networkBootConfig:
+            #- networkBoot:
             #    pxeBootEnabled: false
             #    httpBootEnabled: true
             #    httpBootURL: "https://example.com/boot/bootx64.efi"
@@ -78,18 +78,18 @@ spec:
             #      certificatePEMConfigMapRef:
             #        name: "secure-boot-certs"
             #        key: "db.pem"
-            - powerAction: "on" # on, off, soft, status, cycle, reset
+            - power: "On" # On, HardOff, SoftOff, Status, Cycle, Reset
           postOperations:
-            - powerAction: "off"
+            - power: "HardOff"
               timeoutSeconds: 30
-            - virtualMediaAction:
+            - virtualMedia:
                 mediaURL: "" # empty to eject media
                 kind: "CD"
             - bootDevice:
-                name: "disk"
+                name: "Disk"
                 persistent: true
                 efiBoot: true
-            #- networkBootConfig:
+            #- networkBoot:
             #    pxeBootEnabled: false
             #    httpBootEnabled: false
             #    httpBootURL: "https://example.com/boot/bootx64.efi"
@@ -112,7 +112,7 @@ spec:
             #      certificatePEMConfigMapRef:
             #        name: "secure-boot-certs"
             #        key: "db.pem"
-            - powerAction: "cycle" # on, off, soft, status, cycle, reset
+            - power: "Cycle" # On, HardOff, SoftOff, Status, Cycle, Reset
       env:
         workflowOne: "1"
       vars:
