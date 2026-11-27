@@ -9,18 +9,18 @@ import (
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=workflows,scope=Namespaced,categories=tinkerbell,shortName=wf,singular=workflow
 // +kubebuilder:storageversion
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.workflow.state",name="Workflow State",type=string
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.task.name",name="Task Name",type=string
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.action.name",name="Action Name",type=string
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type=='Succeeded')].reason",name="State",type=string
 // +kubebuilder:printcolumn:JSONPath=".metadata.creationTimestamp",name="Age",type="date"
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.task.state",name="Task State",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.task.agentID",name="Task Agent",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=".status.metadata.task.hardware",name="Task Hardware",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type=='TemplateRenderedSuccess')].status",name="Task Rendering",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type=='Succeeded')].message",name="Message",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=".metadata.annotations['tinkerbell.org/disabled']",name="Disabled",type=string,priority=1
 
 // Workflow is the Schema for the Workflow API.
 // A Workflow orchestrates one or more Tasks with boot options, hardware references, and templating for provisioning Hardware.
+//
+// A Workflow runs once. Its spec can't change after creation; to run different Tasks, create a new
+// Workflow. While the tinkerbell.org/disabled annotation is set, the Workflow doesn't start, and the
+// annotation's value is the reason. Once the Workflow has started, the annotation has no effect, so a
+// Workflow can't be paused.
 type Workflow struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -41,6 +41,7 @@ type WorkflowList struct {
 
 // WorkflowSpec defines Tasks and associated options.
 // +kubebuilder:validation:XValidation:rule="!has(self.tasks) || self.tasks.all(t, !has(t.agentID) || (has(self.agents) && self.agents.exists(a, a.id == t.agentID)))",message="tasks[].agentID must name an Agent in spec.agents"
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec can't change after the Workflow is created; create a new Workflow instead"
 type WorkflowSpec struct {
 	// Agents are Agents that exist only for this Workflow, for Agents without a Hardware object.
 	// A Task runs on one of them by naming it in tasks[].agentID.
@@ -49,11 +50,6 @@ type WorkflowSpec struct {
 	// +listMapKey=id
 	// +kubebuilder:validation:MaxItems=32
 	Agents []WorkflowAgent `json:"agents,omitempty"`
-
-	// Disabled pauses the Workflow when set to true, preventing its Tasks from
-	// executing. When false or unset, the Workflow runs normally.
-	// +optional
-	Disabled *bool `json:"disabled,omitempty"`
 
 	// References are dynamic and defined by the user.
 	// These will be available to use in Actions as template dot notation.

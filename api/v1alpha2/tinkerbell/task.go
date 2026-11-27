@@ -33,6 +33,8 @@ type TaskList struct {
 // TaskSpec defines the desired state of a Task.
 type TaskSpec struct {
 	// Actions are the list of individual Actions that are part of this Task.
+	// +listType=map
+	// +listMapKey=name
 	Actions []Action `json:"actions"`
 
 	// Env variables here are added to all Actions in the Task.
@@ -68,7 +70,9 @@ type TaskSpec struct {
 
 // Action represents a Task Action.
 type Action struct {
-	// Name is a human readable name for the Action.
+	// Name is a human readable name for the Action. It must be unique among the Task's Actions.
+	// +kubebuilder:validation:MinLength=1
+	// +required
 	Name string `json:"name" yaml:"name"`
 
 	// If determines whether the Action is executed. It is a string boolean:

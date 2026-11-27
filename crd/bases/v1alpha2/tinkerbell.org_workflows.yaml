@@ -19,32 +19,14 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.metadata.workflow.state
-      name: Workflow State
-      type: string
-    - jsonPath: .status.metadata.task.name
-      name: Task Name
-      type: string
-    - jsonPath: .status.metadata.action.name
-      name: Action Name
+    - jsonPath: .status.conditions[?(@.type=='Succeeded')].reason
+      name: State
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .status.metadata.task.state
-      name: Task State
-      priority: 1
-      type: string
-    - jsonPath: .status.metadata.task.agentID
-      name: Task Agent
-      priority: 1
-      type: string
-    - jsonPath: .status.metadata.task.hardware
-      name: Task Hardware
-      priority: 1
-      type: string
-    - jsonPath: .status.conditions[?(@.type=='TemplateRenderedSuccess')].status
-      name: Task Rendering
+    - jsonPath: .status.conditions[?(@.type=='Succeeded')].message
+      name: Message
       priority: 1
       type: string
     - jsonPath: .metadata.annotations['tinkerbell.org/disabled']
@@ -57,6 +39,11 @@ spec:
         description: |-
           Workflow is the Schema for the Workflow API.
           A Workflow orchestrates one or more Tasks with boot options, hardware references, and templating for provisioning Hardware.
+
+          A Workflow runs once. Its spec can't change after creation; to run different Tasks, create a new
+          Workflow. While the tinkerbell.org/disabled annotation is set, the Workflow doesn't start, and the
+          annotation's value is the reason. Once the Workflow has started, the annotation has no effect, so a
+          Workflow can't be paused.
         properties:
           apiVersion:
             description: |-
@@ -119,11 +106,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - id
                 x-kubernetes-list-type: map
-              disabled:
-                description: |-
-                  Disabled pauses the Workflow when set to true, preventing its Tasks from
-                  executing. When false or unset, the Workflow runs normally.
-                type: boolean
               env:
                 additionalProperties:
                   type: string
@@ -790,217 +772,95 @@ spec:
             - message: tasks[].agentID must name an Agent in spec.agents
               rule: '!has(self.tasks) || self.tasks.all(t, !has(t.agentID) || (has(self.agents)
                 && self.agents.exists(a, a.id == t.agentID)))'
+            - message: spec can't change after the Workflow is created; create a new
+                Workflow instead
+              rule: self == oldSelf
           status:
             description: WorkflowStatus defines the observed state of a Workflow.
             properties:
-              bootOptions:
-                description: BootOptions holds the state of any boot options.
-                properties:
-                  allowNetboot:
-                    description: AllowNetboot holds the state of the controller's
-                      interactions with the netboot disabled field in a Hardware object.
-                    properties:
-                      toggledFalse:
-                        type: boolean
-                      toggledTrue:
-                        type: boolean
-                    type: object
-                  jobs:
-                    additionalProperties:
-                      description: JobStatus holds the state of a specific job.bmc.tinkerbell.org
-                        object created.
-                      properties:
-                        complete:
-                          description: Complete indicates whether the created job.bmc.tinkerbell.org
-                            has reported its conditions as complete.
-                          type: boolean
-                        existingJobDeleted:
-                          description: |-
-                            ExistingJobDeleted indicates whether any existing job.bmc.tinkerbell.org was deleted.
-                            The name of each job.bmc.tinkerbell.org object created by the controller is the same, so only one can exist at a time.
-                            Using the same name was chosen so that there is only ever 1 job.bmc.tinkerbell.org per Hardware/Machine.bmc.tinkerbell.org.
-                            This makes clean up easier and we dont just orphan jobs every time.
-                          type: boolean
-                        uid:
-                          description: |-
-                            UID is the UID of the job.bmc.tinkerbell.org object associated with this workflow.
-                            This is used to uniquely identify the job.bmc.tinkerbell.org object, as
-                            all objects for a specific Hardware/Machine.bmc.tinkerbell.org are created with the same name.
-                          type: string
-                      type: object
-                    description: Jobs holds the state of any job.bmc.tinkerbell.org
-                      objects created.
-                    type: object
-                type: object
               conditions:
-                description: Conditions are the latest available observations of an
-                  object's current state.
+                description: |-
+                  Conditions are the latest observations of the Workflow's state. The Succeeded condition
+                  summarizes it: Unknown while the Workflow is active, then True or False.
                 items:
-                  description: WorkflowCondition describes the current state of a
-                    Workflow condition.
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
                   properties:
-                    message:
-                      description: Message is a human readable message indicating
-                        details about last transition.
-                      type: string
-                    reason:
-                      description: Reason is a (brief) reason for the condition's
-                        last transition.
-                      type: string
-                    status:
-                      description: Status of the condition, one of True, False, Unknown.
-                      type: string
-                    time:
-                      description: Time when the condition was created.
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
                       format: date-time
                       type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
                     type:
-                      description: Type of condition.
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
                   required:
+                  - lastTransitionTime
+                  - message
+                  - reason
                   - status
                   - type
                   type: object
                 type: array
-                x-kubernetes-list-type: atomic
-              globalExecutionStop:
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              startTime:
                 description: |-
-                  GlobalExecutionStop represents the time when the Workflow should stop executing.
-                  After this time, if the Workflow has not completed it will be marked as timed out.
+                  StartTime is when the Workflow first acted, by running a Workflow Task's boot operations or by
+                  an Agent picking up a Task. The Workflow's timeout counts from it.
                 format: date-time
                 type: string
-              globalTimeout:
-                description: GlobalTimeout represents the max execution duration time.
-                format: int64
-                type: integer
-              metadata:
-                description: |-
-                  Metadata tracks where the Workflow is in its execution.
-                  It holds the current state of the Workflow as a whole,
-                  the current Task, and the current Action.
-                properties:
-                  action:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                  task:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                  workflow:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                type: object
-              renderedTasks:
-                description: RenderedTasks are the Tasks to be run by this Workflow.
+              tasks:
+                description: Tasks are the observed states of the Workflow's Workflow
+                  Tasks.
                 items:
-                  description: |-
-                    TaskWithMetadata is a copy of TaskSpec with the addition of the ActionWithMetadata.
-                    Users don't need Metadata in the CRD Spec so we don't include it but we need
-                    it in the CRD Status.
+                  description: WorkflowTaskStatus is the observed state of a Workflow
+                    Task.
                   properties:
                     actions:
-                      description: Actions that the Task runs.
+                      description: |-
+                        Actions are the Actions of the Task after rendering, with the env and volumes of the Task,
+                        the Workflow and the Workflow Task merged in, and their observed states.
                       items:
-                        description: ActionWithMetadata
+                        description: ActionStatus is a rendered Action and its observed
+                          state.
                         properties:
-                          actionMetadata:
-                            description: Metadata tracks the state and timing of a
-                              single execution unit (Workflow, Task, or Action).
-                            properties:
-                              agentID:
-                                type: string
-                              endTime:
-                                format: date-time
-                                type: string
-                              executionDuration:
-                                type: string
-                              hardware:
-                                type: string
-                              id:
-                                description: |-
-                                  UID is a type that holds unique ID values, including UUIDs.  Because we
-                                  don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                                  intent and helps make sure that UIDs and names do not get conflated.
-                                type: string
-                              name:
-                                type: string
-                              startTime:
-                                format: date-time
-                                type: string
-                              state:
-                                type: integer
-                            type: object
                           args:
                             description: Args are a set of arguments to be passed
                               to the command executed by the container on launch.
@@ -1021,12 +881,20 @@ spec:
                               default command/entrypoint is used.
                             pattern: ^(/[^/ ]*)+$
                             type: string
+                          endTime:
+                            description: EndTime is when the Action finished.
+                            format: date-time
+                            type: string
                           env:
                             additionalProperties:
                               type: string
                             description: Env defines environment variables that will
                               be available inside a container.
                             type: object
+                          id:
+                            description: ID uniquely identifies the Action across
+                              all Workflows.
+                            type: string
                           if:
                             description: |-
                               If determines whether the Action is executed. It is a string boolean:
@@ -1045,8 +913,14 @@ spec:
                               Image is an OCI image. Should generally be a fully qualified OCI image reference.
                               For example, quay.io/tinkerbell/actions/image2disk:v1.0.0 or docker.io/library/alpine:3.23
                             type: string
+                          message:
+                            description: Message is a human readable explanation of
+                              the Action's State.
+                            type: string
                           name:
                             description: Name is a human readable name for the Action.
+                              It must be unique among the Task's Actions.
+                            minLength: 1
                             type: string
                           namespaces:
                             description: Namespaces defines the Linux namespaces with
@@ -1070,6 +944,10 @@ spec:
                               PrivilegedModeDisabled indicates whether the Action should run in privileged mode or not.
                               default is false, meaning privileged mode is enabled by default.
                             type: boolean
+                          reason:
+                            description: Reason is a CamelCase word for why the Action
+                              is in its State, such as TimedOut.
+                            type: string
                           retries:
                             description: |-
                               Retries is the number of times the Action should be run until completed successfully.
@@ -1077,6 +955,19 @@ spec:
                             format: int32
                             minimum: 0
                             type: integer
+                          startTime:
+                            description: StartTime is when the Action started. Its
+                              timeout counts from it.
+                            format: date-time
+                            type: string
+                          state:
+                            description: State is where the Action is in its run.
+                            enum:
+                            - Pending
+                            - Running
+                            - Succeeded
+                            - Failed
+                            type: string
                           timeoutSeconds:
                             description: |-
                               TimeoutSeconds is how long the Action may run before it fails, including all retries.
@@ -1104,61 +995,100 @@ spec:
                         - name
                         type: object
                       type: array
-                    env:
-                      additionalProperties:
-                        type: string
-                      description: Env variables here are added to all Actions in
-                        the Task.
-                      type: object
-                    name:
-                      description: Name is a human readable name for the Task.
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    agentID:
+                      description: AgentID is the ID of the Agent that runs the Workflow
+                        Task's Task.
                       type: string
-                    taskMetadata:
-                      description: Metadata tracks the state and timing of a single
-                        execution unit (Workflow, Task, or Action).
+                    boot:
+                      description: Boot is the observed state of the Workflow Task's
+                        boot operations.
                       properties:
-                        agentID:
-                          type: string
-                        endTime:
-                          format: date-time
-                          type: string
-                        executionDuration:
-                          type: string
-                        hardware:
-                          type: string
-                        id:
+                        jobs:
+                          additionalProperties:
+                            description: JobStatus holds the state of a specific job.bmc.tinkerbell.org
+                              object created.
+                            properties:
+                              complete:
+                                description: Complete indicates whether the created
+                                  job.bmc.tinkerbell.org has reported its conditions
+                                  as complete.
+                                type: boolean
+                              existingJobDeleted:
+                                description: |-
+                                  ExistingJobDeleted indicates whether any existing job.bmc.tinkerbell.org was deleted.
+                                  The name of each job.bmc.tinkerbell.org object created by the controller is the same, so only one can exist at a time.
+                                  Using the same name was chosen so that there is only ever 1 job.bmc.tinkerbell.org per Hardware/Machine.bmc.tinkerbell.org.
+                                  This makes clean up easier and we dont just orphan jobs every time.
+                                type: boolean
+                              uid:
+                                description: |-
+                                  UID is the UID of the job.bmc.tinkerbell.org object associated with this workflow.
+                                  This is used to uniquely identify the job.bmc.tinkerbell.org object, as
+                                  all objects for a specific Hardware/Machine.bmc.tinkerbell.org are created with the same name.
+                                type: string
+                            type: object
+                          description: Jobs are the job.bmc.tinkerbell.org objects
+                            the Workflow created to boot the Hardware, by name.
+                          type: object
+                        netbootDisabledTime:
                           description: |-
-                            UID is a type that holds unique ID values, including UUIDs.  Because we
-                            don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                            intent and helps make sure that UIDs and names do not get conflated.
-                          type: string
-                        name:
-                          type: string
-                        startTime:
+                            NetbootDisabledTime is when the Workflow disabled netboot on the Hardware again, after the
+                            Task succeeded.
                           format: date-time
                           type: string
-                        state:
-                          type: integer
+                        netbootEnabledTime:
+                          description: |-
+                            NetbootEnabledTime is when the Workflow enabled netboot on the Hardware, under the
+                            EnabledDuringTask netboot policy.
+                          format: date-time
+                          type: string
                       type: object
-                    volumes:
-                      description: Volumes defined here are added to all Actions in
-                        the Task.
-                      items:
-                        description: "Volume is a specification for mounting a location
-                          on a Host into an Action container.\nVolumes take the form
-                          {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                          specifying a VOLUME-NAME that does not exist it will be
-                          created for you.\nExamples:\n\nRead-only bind mount bound
-                          to /data\n\n\t/etc/data:/data:ro\n\nWritable volume name
-                          bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
-                          for additional details."
-                        type: string
-                      type: array
+                    endTime:
+                      description: EndTime is when the Workflow Task finished.
+                      format: date-time
+                      type: string
+                    id:
+                      description: ID uniquely identifies the Workflow Task across
+                        all Workflows.
+                      type: string
+                    message:
+                      description: Message is a human readable explanation of the
+                        Workflow Task's State.
+                      type: string
+                    name:
+                      description: Name is the name of the Workflow Task in spec.tasks.
+                      type: string
+                    reason:
+                      description: Reason is a CamelCase word for why the Workflow
+                        Task is in its State, such as TimedOut.
+                      type: string
+                    startTime:
+                      description: StartTime is when the Workflow Task started. Its
+                        timeout counts from it.
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is where the Workflow Task is in its run.
+                      enum:
+                      - Pending
+                      - Preparing
+                      - WaitingForAgent
+                      - Running
+                      - Finishing
+                      - Succeeded
+                      - Failed
+                      type: string
                   required:
-                  - actions
                   - name
                   type: object
+                maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
         type: object
     served: true

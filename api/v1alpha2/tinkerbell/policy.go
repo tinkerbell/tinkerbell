@@ -117,7 +117,8 @@ type WorkflowConfig struct {
 	// +optional
 	AddAttributes bool `json:"addAttributes,omitempty"`
 
-	// Disabled indicates whether the Workflow will be enabled or not when created.
+	// Disabled, when true, creates the Workflow with the tinkerbell.org/disabled annotation, so it
+	// doesn't start until the annotation is removed. Unset is equivalent to false.
 	// +optional
 	Disabled *bool `json:"disabled,omitempty"`
 

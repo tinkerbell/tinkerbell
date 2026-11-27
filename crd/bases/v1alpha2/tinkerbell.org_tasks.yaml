@@ -99,7 +99,9 @@ spec:
                         For example, quay.io/tinkerbell/actions/image2disk:v1.0.0 or docker.io/library/alpine:3.23
                       type: string
                     name:
-                      description: Name is a human readable name for the Action.
+                      description: Name is a human readable name for the Action. It
+                        must be unique among the Task's Actions.
+                      minLength: 1
                       type: string
                     namespaces:
                       description: Namespaces defines the Linux namespaces with which
@@ -156,6 +158,9 @@ spec:
                   - name
                   type: object
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               env:
                 additionalProperties:
                   type: string

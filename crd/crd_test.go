@@ -112,6 +112,17 @@ func TestCRDsPassAPIServerValidation(t *testing.T) {
 // it against its OpenAPI schema and CEL rules, as the API server does on create.
 func newCRValidator(t *testing.T, version, name string) func(obj map[string]any) field.ErrorList {
 	t.Helper()
+	validate := newCRUpdateValidator(t, version, name)
+	return func(obj map[string]any) field.ErrorList {
+		return validate(obj, nil)
+	}
+}
+
+// newCRUpdateValidator returns a func that defaults a custom resource of the named CRD and
+// validates it against its OpenAPI schema and CEL rules, as the API server does on an update
+// from old. A nil old validates as a create, so transition rules don't run.
+func newCRUpdateValidator(t *testing.T, version, name string) func(obj, old map[string]any) field.ErrorList {
+	t.Helper()
 	crd := &v1.CustomResourceDefinition{}
 	if err := k8syaml.UnmarshalStrict(CRDsByVersion[version][name], crd); err != nil {
 		t.Fatalf("failed to decode CRD: %v", err)
@@ -130,11 +141,18 @@ func newCRValidator(t *testing.T, version, name string) func(obj map[string]any)
 	}
 	celValidator := cel.NewValidator(s, true, celconfig.PerCallLimit)
 
-	return func(obj map[string]any) field.ErrorList {
+	return func(obj, old map[string]any) field.ErrorList {
 		structuraldefaulting.Default(obj, s)
 		errs := apiservervalidation.ValidateCustomResource(nil, obj, schemaValidator)
 		errs = append(errs, structurallisttype.ValidateListSetsAndMaps(nil, s, obj)...)
-		celErrs, _ := celValidator.Validate(context.Background(), field.NewPath(""), s, obj, nil, celconfig.RuntimeCELCostBudget)
+		// A typed nil map would make the CEL validator treat a create as an update.
+		var oldObj any
+		if old != nil {
+			// The API server stores objects defaulted, so the old object is defaulted too.
+			structuraldefaulting.Default(old, s)
+			oldObj = old
+		}
+		celErrs, _ := celValidator.Validate(context.Background(), field.NewPath(""), s, obj, oldObj, celconfig.RuntimeCELCostBudget)
 		return append(errs, celErrs...)
 	}
 }
@@ -342,6 +360,67 @@ func TestWorkflowTaskBoot(t *testing.T) {
 				task["taskRef"] = map[string]any{"name": "example"}
 			}
 			if errs := validate(map[string]any{"spec": map[string]any{"tasks": []any{task}}}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWorkflowSpecImmutable(t *testing.T) {
+	validate := newCRUpdateValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	workflow := func(modify func(spec map[string]any)) map[string]any {
+		spec := map[string]any{
+			"timeoutSeconds": int64(600),
+			"tasks": []any{map[string]any{
+				"name":        "provision",
+				"hardwareRef": map[string]any{"name": "machine1"},
+				"taskRef":     map[string]any{"name": "example"},
+			}},
+		}
+		if modify != nil {
+			modify(spec)
+		}
+		return map[string]any{"spec": spec}
+	}
+
+	tests := map[string]struct {
+		modify  func(spec map[string]any)
+		wantErr bool
+	}{
+		"unchanged":      {},
+		"change timeout": {modify: func(s map[string]any) { s["timeoutSeconds"] = int64(900) }, wantErr: true},
+		"remove timeout": {modify: func(s map[string]any) { delete(s, "timeoutSeconds") }, wantErr: true},
+		"add vars":       {modify: func(s map[string]any) { s["vars"] = map[string]any{"key": "value"} }, wantErr: true},
+		"change task ref": {modify: func(s map[string]any) {
+			s["tasks"].([]any)[0].(map[string]any)["taskRef"] = map[string]any{"name": "other"}
+		}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if errs := validate(workflow(tt.modify), workflow(nil)); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestTaskActionNames(t *testing.T) {
+	validate := newCRValidator(t, "v1alpha2", "tasks.tinkerbell.org")
+	action := func(name string) map[string]any {
+		return map[string]any{"name": name, "image": "alpine"}
+	}
+
+	tests := map[string]struct {
+		actions []any
+		wantErr bool
+	}{
+		"unique names":    {actions: []any{action("partition"), action("stream image")}},
+		"duplicate names": {actions: []any{action("stream image"), action("stream image")}, wantErr: true},
+		"empty name":      {actions: []any{action("")}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if errs := validate(map[string]any{"spec": map[string]any{"actions": tt.actions}}); (len(errs) > 0) != tt.wantErr {
 				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
 			}
 		})
