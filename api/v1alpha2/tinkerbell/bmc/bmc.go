@@ -46,11 +46,11 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 
 // Connection contains connection data for a Baseboard Management Controller.
 type Connection struct {
-	// CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
-	// The Secret must contain username and password keys.
+	// CredentialsSecretRef references the Secret that holds the username and password for
+	// authenticating to the BMC.
 	// This is optional as it is not required when using the RPC provider.
 	// +optional
-	CredentialsRef *SimpleReference `json:"credentialsRef,omitempty"`
+	CredentialsSecretRef *CredentialsSecretReference `json:"credentialsSecretRef,omitempty"`
 
 	// Host is the IP address or hostname of the BMC.
 	// +kubebuilder:validation:MinLength=1
@@ -73,15 +73,40 @@ type Connection struct {
 	TLS *TLS `json:"tls,omitempty"`
 }
 
-// TLS is how a connection verifies a BMC's TLS certificate.
-// +kubebuilder:validation:XValidation:rule="!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))",message="caCertificatePEMConfigMapRef can't be set when verificationDisabled is true"
-type TLS struct {
-	// CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
-	// object that holds the connection, that holds the PEM-encoded CA certificates to verify the
-	// BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
-	// secret, so it lives in a ConfigMap rather than a Secret.
+// CredentialsSecretReference references a Secret, in the namespace of the object that holds the
+// reference, that holds a username and password. The default keys match those of a
+// kubernetes.io/basic-auth Secret.
+// +kubebuilder:validation:XValidation:rule="(has(self.usernameKey) ? self.usernameKey : 'username') != (has(self.passwordKey) ? self.passwordKey : 'password')",message="usernameKey and passwordKey must differ"
+type CredentialsSecretReference struct {
+	// Name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Name string `json:"name"`
+
+	// UsernameKey is the key within the Secret's data that holds the username.
+	// Unset means "username".
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
 	// +optional
-	CACertificatePEMConfigMapRef *ConfigMapKeyReference `json:"caCertificatePEMConfigMapRef,omitempty"`
+	UsernameKey string `json:"usernameKey,omitempty"`
+
+	// PasswordKey is the key within the Secret's data that holds the password.
+	// Unset means "password".
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	PasswordKey string `json:"passwordKey,omitempty"`
+}
+
+// TLS is how a connection verifies a BMC's TLS certificate.
+// +kubebuilder:validation:XValidation:rule="!(has(self.caBundleConfigMapRef) && self.?verificationDisabled.orValue(false))",message="caBundleConfigMapRef can't be set when verificationDisabled is true"
+type TLS struct {
+	// CABundleConfigMapRef references the key of a ConfigMap, in the namespace of the object that
+	// holds the connection, that holds the PEM-encoded CA certificates to verify the BMC's
+	// certificate against, instead of the system's trusted CAs. A CA certificate isn't secret, so
+	// it lives in a ConfigMap rather than a Secret.
+	// +optional
+	CABundleConfigMapRef *ConfigMapKeyReference `json:"caBundleConfigMapRef,omitempty"`
 
 	// VerificationDisabled, when true, skips verifying the BMC's certificate.
 	// Unset is equivalent to false.

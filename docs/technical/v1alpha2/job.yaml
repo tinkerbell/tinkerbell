@@ -9,10 +9,12 @@ spec:
     name: example
   #connection:
   #  host: 0.0.0.0
-  #  credentialsRef:
+  #  credentialsSecretRef:
   #    name: bm-auth
+  #    usernameKey: user # unset: username
+  #    passwordKey: pass # unset: password
   #  tls:
-  #    caCertificatePEMConfigMapRef:
+  #    caBundleConfigMapRef:
   #      name: bmc-ca
   #      key: ca.crt
   #  providerSelection:
@@ -53,39 +55,43 @@ spec:
   #          - "X-BMCLIB-Timestamp"
   #      hmac:
   #        algorithmPrefixDisabled: false
-  #        secrets:
+  #        secretRefs:
   #          sha256:
   #            - name: "hmac-secret"
+  #              key: "current"
   #      experimental:
   #        customRequestPayload: '{"custom": "payload"}'
   #        dotPath: "object.data.body"
   operations:
-    - power: "HardOff"
+    - power: "Off" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
       timeoutSeconds: 600
     - bootDevice:
         name: "PXE"
-        persistent: false
-        efiBoot: true
+        override: "Once" # Once, Persistent
+        mode: "UEFI" # UEFI, BIOS
     - power: "On"
     #- virtualMedia:
-    #    mediaURL: "https://example.com/firmware.iso"
     #    kind: "CD"
-    #- networkBoot:
-    #    pxeBootEnabled: false
-    #    httpBootEnabled: true
-    #    httpBootURL: "https://example.com/boot/bootx64.efi"
-    #    httpBootTLSMode: "OneWay" # None, OneWay
+    #    state: "Inserted" # Inserted, Ejected
+    #    url: "https://example.com/firmware.iso"
+    #- networkBootConfig: # firmware settings; they take effect at the next reset
+    #    pxe:
+    #      enabled: false
+    #    http:
+    #      enabled: true
+    #      url: "https://example.com/boot/bootx64.efi"
+    #      tlsMode: "OneWay" # None, OneWay. Not supported on every BMC.
     # Each secureBoot operation sets exactly one field.
     #- secureBoot:
-    #    enable: true
+    #    enabled: true
     #- secureBoot:
-    #    allowCustomKeys: true
+    #    policy: "Custom" # Standard, Custom
     #- secureBoot:
     #    resetKeys:
     #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
     #- secureBoot:
-    #    databaseResetKeys:
-    #      database: "db" # db, KEK, dbx
+    #    resetKeys:
+    #      database: "db" # KEK, db, dbx. Unset: every database
     #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
     #- secureBoot:
     #    certificateImport:

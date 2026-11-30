@@ -61,8 +61,12 @@ func TestStructuredMergeDiffMatchesUnstructuredConverter(t *testing.T) {
 					t.Fatal(err)
 				}
 				randfill.NewWithSeed(seed).NilChance(0.2).NumElements(1, 2).Funcs(
-					// FieldsV1 holds raw JSON, which random bytes aren't.
+					// These types hold raw JSON, which random bytes aren't.
 					func(f *metav1.FieldsV1, _ randfill.Continue) { f.Raw = []byte(`{"f:metadata":{}}`) },
+					func(p *tinkerbellv1alpha2.AttributesPattern, _ randfill.Continue) {
+						p.Raw = []byte(`{"hostname":["machine1"]}`)
+					},
+					func(v *tinkerbellv1alpha2.PatternValue, _ randfill.Continue) { v.Raw = []byte(`"machine1"`) },
 				).Fill(obj)
 				obj.GetObjectKind().SetGroupVersionKind(gvk)
 

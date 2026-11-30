@@ -17,14 +17,12 @@ import (
 // Workflow is the Schema for the Workflow API.
 // A Workflow orchestrates one or more Tasks with boot options, hardware references, and templating for provisioning Hardware.
 //
-// A Workflow runs once. Its spec can't change after creation; to run different Tasks, create a new
-// Workflow. While the tinkerbell.org/disabled annotation is set, the Workflow doesn't start, and the
-// annotation's value is the reason. Once the Workflow has started, the annotation has no effect, so a
-// Workflow can't be paused.
+// A Workflow runs once. Its spec can't change after creation; to run different Tasks, create a new Workflow.
 type Workflow struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// +required
 	Spec   WorkflowSpec   `json:"spec,omitempty"`
 	Status WorkflowStatus `json:"status,omitempty"`
 }
@@ -39,12 +37,14 @@ type WorkflowList struct {
 	Items []Workflow `json:"items"`
 }
 
+// Equality ignores the order of map lists, but Workflow Tasks run in order.
+// +kubebuilder:validation:XValidation:rule="self == oldSelf && (!has(self.tasks) || self.tasks.map(t, t.name) == oldSelf.tasks.map(t, t.name))",message="spec can't change after the Workflow is created; create a new Workflow instead"
+
 // WorkflowSpec defines Tasks and associated options.
-// +kubebuilder:validation:XValidation:rule="!has(self.tasks) || self.tasks.all(t, !has(t.agentID) || (has(self.agents) && self.agents.exists(a, a.id == t.agentID)))",message="tasks[].agentID must name an Agent in spec.agents"
-// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec can't change after the Workflow is created; create a new Workflow instead"
+// +kubebuilder:validation:XValidation:rule="!has(self.tasks) || self.tasks.all(t, !has(t.target.agentID) || (has(self.agents) && self.agents.exists(a, a.id == t.target.agentID)))",message="tasks[].target.agentID must name an Agent in spec.agents"
 type WorkflowSpec struct {
 	// Agents are Agents that exist only for this Workflow, for Agents without a Hardware object.
-	// A Task runs on one of them by naming it in tasks[].agentID.
+	// A Task runs on one of them by naming it in tasks[].target.agentID.
 	// +optional
 	// +listType=map
 	// +listMapKey=id
@@ -146,8 +146,7 @@ const (
 )
 
 // WorkflowTask defines a Workflow Task, an item of a Workflow's tasks that runs a Task on an Agent or Hardware.
-// +kubebuilder:validation:XValidation:rule="has(self.agentID) != has(self.hardwareRef)",message="exactly one of agentID or hardwareRef must be specified"
-// +kubebuilder:validation:XValidation:rule="!has(self.boot) || has(self.hardwareRef)",message="boot requires hardwareRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.boot) || has(self.target.hardwareRef)",message="boot requires target.hardwareRef"
 // +kubebuilder:validation:XValidation:rule="has(self.taskRef) || has(self.boot)",message="at least one of taskRef or boot must be specified"
 type WorkflowTask struct {
 	// Name identifies the Workflow Task within the Workflow. It must be unique among the Workflow's Tasks.
@@ -157,11 +156,9 @@ type WorkflowTask struct {
 	// +required
 	Name string `json:"name"`
 
-	// AgentID is the ID of the Workflow-scoped Agent, from spec.agents, that runs this Task.
-	// Mutually exclusive with HardwareRef.
-	// +kubebuilder:validation:MaxLength=253
-	// +optional
-	AgentID string `json:"agentID,omitempty"`
+	// Target is where the Workflow Task runs.
+	// +required
+	Target WorkflowTaskTarget `json:"target"`
 
 	// RenderPolicy picks when the Task is rendered. OnCheckIn renders the Task, along with the
 	// Hardware and Workflow it reads, when the Task's Agent checks in.
@@ -172,13 +169,7 @@ type WorkflowTask struct {
 	// TaskInputs here apply only to this Workflow Task.
 	TaskInputs `json:",inline"`
 
-	// HardwareRef is the Hardware this Task is for. The Task runs on the Hardware's Agent,
-	// templates read the Hardware as .hardware, and Boot boots it.
-	// Mutually exclusive with AgentID.
-	// +optional
-	HardwareRef *SimpleReference `json:"hardwareRef,omitempty"`
-
-	// Boot controls how the Hardware in HardwareRef is booted for this Workflow Task.
+	// Boot controls how the Hardware in target.hardwareRef is booted for this Workflow Task.
 	// +optional
 	Boot *Boot `json:"boot,omitempty,omitzero"`
 
@@ -195,12 +186,28 @@ type WorkflowTask struct {
 	TaskRef *SimpleReference `json:"taskRef,omitempty"`
 }
 
+// WorkflowTaskTarget is where a Workflow Task runs: on a Hardware or on a Workflow-scoped Agent.
+// +kubebuilder:validation:XValidation:rule="has(self.hardwareRef) != has(self.agentID)",message="exactly one of hardwareRef or agentID must be specified"
+type WorkflowTaskTarget struct {
+	// HardwareRef is the Hardware the Workflow Task is for. The Task runs on the Hardware's Agent,
+	// templates read the Hardware as .hardware, and the Workflow Task's boot boots it.
+	// Mutually exclusive with AgentID.
+	// +optional
+	HardwareRef *SimpleReference `json:"hardwareRef,omitempty"`
+
+	// AgentID is the ID of the Workflow-scoped Agent, from spec.agents, that runs the Task.
+	// Mutually exclusive with HardwareRef.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	AgentID string `json:"agentID,omitempty"`
+}
+
 // Boot controls how a Workflow boots the Hardware of a Workflow Task.
 // +kubebuilder:validation:MinProperties=1
-// +kubebuilder:validation:XValidation:rule="has(self.iso) == (has(self.method) && self.method == 'ISO')",message="iso must be set when, and only when, method is ISO"
-// +kubebuilder:validation:XValidation:rule="has(self.custom) == (has(self.method) && self.method == 'Custom')",message="custom must be set when, and only when, method is Custom"
+// +kubebuilder:validation:XValidation:rule="!has(self.isoBoot) || (has(self.method) && self.method == 'ISOBoot')",message="isoBoot can only be set when method is ISOBoot"
+// +kubebuilder:validation:XValidation:rule="has(self.customBoot) == (has(self.method) && self.method == 'CustomBoot')",message="customBoot must be set when, and only when, method is CustomBoot"
 type Boot struct {
-	// Method is how the Hardware is booted, through its BMC, before the Task runs.
+	// Method is how the Hardware is booted before the Task runs.
 	// Unset means the Workflow doesn't boot the Hardware.
 	// +optional
 	Method BootMethod `json:"method,omitempty"`
@@ -210,29 +217,28 @@ type Boot struct {
 	// +optional
 	NetbootPolicy NetbootPolicy `json:"netbootPolicy,omitempty"`
 
-	// ISO configures the ISO method.
+	// ISOBoot configures the ISOBoot method.
 	// +optional
-	ISO *ISOBoot `json:"iso,omitempty"`
+	ISOBoot *ISOBoot `json:"isoBoot,omitempty"`
 
-	// Custom configures the Custom method.
+	// CustomBoot configures the CustomBoot method.
 	// +optional
-	Custom *CustomBoot `json:"custom,omitempty"`
+	CustomBoot *CustomBoot `json:"customBoot,omitempty"`
 }
 
-// BootMethod is how a Workflow boots Hardware through its BMC.
-// +kubebuilder:validation:Enum=Netboot;ISO;Custom
+// BootMethod is how a Workflow boots Hardware.
+// +kubebuilder:validation:Enum=Netboot;ISOBoot;CustomBoot
 type BootMethod string
 
 const (
-	// BootMethodNetboot sets the Hardware's next boot device to PXE and power cycles it.
+	// BootMethodNetboot boots the Hardware from the network.
 	BootMethodNetboot BootMethod = "Netboot"
 
-	// BootMethodISO mounts the ISO in iso.url as virtual media, boots the Hardware from it, and
-	// ejects it after the Task succeeds.
-	BootMethodISO BootMethod = "ISO"
+	// BootMethodISOBoot boots the Hardware from an ISO, using the Hardware's bmc.virtualMediaDevice.
+	BootMethodISOBoot BootMethod = "ISOBoot"
 
-	// BootMethodCustom runs custom.preOperations before the Task and custom.postOperations after it.
-	BootMethodCustom BootMethod = "Custom"
+	// BootMethodCustomBoot boots the Hardware with the BMC operations in customBoot.
+	BootMethodCustomBoot BootMethod = "CustomBoot"
 )
 
 // NetbootPolicy is what a Workflow does with the netboot setting of the Hardware it boots.
@@ -243,37 +249,39 @@ const (
 	// NetbootPolicyUnchanged leaves the Hardware's netboot setting as it is.
 	NetbootPolicyUnchanged NetbootPolicy = "Unchanged"
 
-	// NetbootPolicyEnabledDuringTask enables netboot on the Hardware before the Task runs and
-	// disables it after the Task succeeds.
+	// NetbootPolicyEnabledDuringTask allows the Hardware to netboot from before its Task runs until
+	// the Task succeeds.
 	NetbootPolicyEnabledDuringTask NetbootPolicy = "EnabledDuringTask"
 )
 
-// ISOBoot configures the ISO boot method.
+// ISOBoot configures the ISOBoot method.
+// +kubebuilder:validation:MinProperties=1
 type ISOBoot struct {
-	// URL is the URL of the ISO the Hardware boots from once.
+	// URL is the ISO to boot the Hardware from.
+	// Unset means the Hardware's osie.isoURL.
 	// +kubebuilder:validation:Format=uri
-	// +required
-	URL string `json:"url"`
+	// +optional
+	URL string `json:"url,omitempty"`
 }
 
-// CustomBoot configures the Custom boot method.
+// CustomBoot configures the CustomBoot method.
 type CustomBoot struct {
 	// PreOperations are the BMC operations that run before the Task.
 	// In most cases these operations should get a machine into a state where a Tink Agent is running.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
-	PreOperations []bmc.Operations `json:"preOperations,omitempty"`
+	PreOperations []bmc.Operation `json:"preOperations,omitempty"`
 
 	// PostOperations are the BMC operations that run after the Task, only if it succeeds.
 	// In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
-	PostOperations []bmc.Operations `json:"postOperations,omitempty"`
+	PostOperations []bmc.Operation `json:"postOperations,omitempty"`
 }
 
 // IsZero reports whether no field of b is set.
 func (b Boot) IsZero() bool {
-	return b.Method == "" && b.NetbootPolicy == "" && b.ISO == nil && b.Custom == nil
+	return b.Method == "" && b.NetbootPolicy == "" && b.ISOBoot == nil && b.CustomBoot == nil
 }

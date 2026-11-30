@@ -52,7 +52,7 @@ func (p ProviderName) String() string {
 	return string(p)
 }
 
-// HomeAssistantOptions has the config options for the Home Assistant provider. Make me better!
+// HomeAssistantOptions contains the Home Assistant provider specific options.
 type HomeAssistantOptions struct {
 	// SwitchEntityID is the entity ID of the Home Assistant switch entity to control power state
 	// +required
@@ -107,23 +107,26 @@ type IntelAMTOptions struct {
 	Port int32 `json:"port,omitempty"`
 
 	// HostScheme determines whether to use http or https for intelAMT calls.
+	// Unset means http.
 	// +optional
 	// +kubebuilder:validation:Enum=http;https
-	// +kubebuilder:default:=http
 	HostScheme string `json:"hostScheme,omitempty"`
 }
 
 // HMACAlgorithm is a type for HMAC algorithms.
 type HMACAlgorithm string
 
-// HMACSecrets holds per Algorithm slice secrets.
-// These secrets will be used to create HMAC signatures.
-type HMACSecrets map[HMACAlgorithm][]SimpleReference
+// HMACSecretRefs maps each HMAC algorithm to the Secret keys whose values are used to create HMAC
+// signatures with it. The algorithms are sha256 and sha512.
+// +kubebuilder:validation:MaxProperties=2
+// +kubebuilder:validation:XValidation:rule="self.all(k, k in ['sha256', 'sha512'])",message="secretRefs algorithms must be sha256 or sha512"
+type HMACSecretRefs map[HMACAlgorithm][]SecretKeyReference
 
 // RPCOptions defines the configurable options to use when sending rpc notifications.
 type RPCOptions struct {
 	// ConsumerURL is the URL where an rpc consumer/listener is running
-	// and to which we will send and receive all notifications.
+	// and to which we will send and receive all notifications. It must be an http or https URL.
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['http','https']",message="consumerURL must be a valid http or https URL"
 	// +required
 	ConsumerURL string `json:"consumerURL"`
 	// LogNotificationsDisabled determines whether responses from rpc consumer/listeners will be logged or not.
@@ -150,6 +153,8 @@ type RequestOpts struct {
 	// +optional
 	HTTPContentType string `json:"httpContentType,omitempty"`
 	// HTTPMethod is the HTTP method to use for the rpc request notification.
+	// Unset means POST.
+	// +kubebuilder:validation:Enum=POST;PUT;PATCH
 	// +optional
 	HTTPMethod string `json:"httpMethod,omitempty"`
 	// StaticHeaders are predefined headers that will be added to every request.
@@ -187,9 +192,9 @@ type HMACOpts struct {
 	// Unset is equivalent to false.
 	// +optional
 	AlgorithmPrefixDisabled *bool `json:"algorithmPrefixDisabled,omitempty"`
-	// Secrets are a map of algorithms to secrets used for signing.
+	// SecretRefs maps each algorithm to the Secret keys whose values are used for signing.
 	// +optional
-	Secrets HMACSecrets `json:"secrets,omitempty"`
+	SecretRefs HMACSecretRefs `json:"secretRefs,omitempty"`
 }
 
 // ExperimentalOpts are options we're still learning about and should be used carefully.

@@ -7,7 +7,7 @@ metadata:
 spec:
   actions:
     - name: "action 1"
-      if: '{{ eq .hardware.spec.arch "x86_64" }}'
+      if: '{{ eq .hardware.spec.platform.arch "x86_64" }}'
       image: "alpine"
       command: "/bin/sleep"
       args:
@@ -17,7 +17,7 @@ spec:
         # Reference templating: access a referenced ConfigMap's data
         REGISTRY_URL: "{{ .references.clusterConfig.data.registryURL }}"
         # Hardware templating: access fields from the Hardware object
-        DEVICE_ARCH: "{{ .hardware.spec.arch }}"
+        DEVICE_ARCH: "{{ .hardware.spec.platform.arch }}"
       volumes:
         - "/var/data:/var-data:ro"
       namespaces:
@@ -30,7 +30,7 @@ spec:
       timeoutSeconds: 120
       background: false
     - name: "action 2"
-      if: '{{ eq .hardware.spec.arch "x86_64" }}'
+      if: '{{ eq .hardware.spec.platform.arch "x86_64" }}'
       image: "alpine"
       command: "/bin/sh"
       args:
@@ -41,7 +41,7 @@ spec:
         # Reference templating: access a referenced ConfigMap's data
         REGISTRY_URL: "{{ .references.clusterConfig.data.registryURL }}"
         # Hardware templating: access fields from the Hardware object
-        DEVICE_ARCH: "{{ .hardware.spec.arch }}"
+        DEVICE_ARCH: "{{ .hardware.spec.platform.arch }}"
       volumes:
         - "/var/data:/var-data:ro"
       namespaces:

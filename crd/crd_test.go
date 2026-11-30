@@ -108,23 +108,23 @@ func TestCRDsPassAPIServerValidation(t *testing.T) {
 	}
 }
 
-// newCRValidator returns a func that defaults a custom resource of the named CRD and validates
-// it against its OpenAPI schema and CEL rules, as the API server does on create.
-func newCRValidator(t *testing.T, version, name string) func(obj map[string]any) field.ErrorList {
+// newCRValidator returns a func that defaults a custom resource of the named v1alpha2 CRD and
+// validates it against its OpenAPI schema and CEL rules, as the API server does on create.
+func newCRValidator(t *testing.T, name string) func(obj map[string]any) field.ErrorList {
 	t.Helper()
-	validate := newCRUpdateValidator(t, version, name)
+	validate := newCRUpdateValidator(t, name)
 	return func(obj map[string]any) field.ErrorList {
 		return validate(obj, nil)
 	}
 }
 
-// newCRUpdateValidator returns a func that defaults a custom resource of the named CRD and
-// validates it against its OpenAPI schema and CEL rules, as the API server does on an update
+// newCRUpdateValidator returns a func that defaults a custom resource of the named v1alpha2 CRD
+// and validates it against its OpenAPI schema and CEL rules, as the API server does on an update
 // from old. A nil old validates as a create, so transition rules don't run.
-func newCRUpdateValidator(t *testing.T, version, name string) func(obj, old map[string]any) field.ErrorList {
+func newCRUpdateValidator(t *testing.T, name string) func(obj, old map[string]any) field.ErrorList {
 	t.Helper()
 	crd := &v1.CustomResourceDefinition{}
-	if err := k8syaml.UnmarshalStrict(CRDsByVersion[version][name], crd); err != nil {
+	if err := k8syaml.UnmarshalStrict(TinkerbellV1Alpha2[name], crd); err != nil {
 		t.Fatalf("failed to decode CRD: %v", err)
 	}
 	internal := &apiextensions.JSONSchemaProps{}
@@ -157,20 +157,43 @@ func newCRUpdateValidator(t *testing.T, version, name string) func(obj, old map[
 	}
 }
 
-func TestBMCJobOperationsExactlyOne(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "jobs.bmc.tinkerbell.org")
+func TestBMCJobOperations(t *testing.T) {
+	validate := newCRValidator(t, "jobs.bmc.tinkerbell.org")
+	iso := "https://example.com/captain.iso"
 
 	tests := map[string]struct {
 		operation map[string]any
 		wantErr   bool
 	}{
-		"networkBoot only":       {operation: map[string]any{"networkBoot": map[string]any{"pxeBootEnabled": true}}},
-		"secureBoot only":        {operation: map[string]any{"secureBoot": map[string]any{"enable": true}}},
-		"two operations":         {operation: map[string]any{"power": "On", "secureBoot": map[string]any{"enable": true}}, wantErr: true},
-		"no operation":           {operation: map[string]any{"timeoutSeconds": int64(10)}, wantErr: true},
-		"legacy lowercase power": {operation: map[string]any{"power": "on"}, wantErr: true},
-		"boot device":            {operation: map[string]any{"bootDevice": map[string]any{"name": "USBCDROM"}}},
-		"bmclib boot device":     {operation: map[string]any{"bootDevice": map[string]any{"name": "usb_cdrom"}}, wantErr: true},
+		"networkBootConfig":         {operation: map[string]any{"networkBootConfig": map[string]any{"pxe": map[string]any{"enabled": false}, "http": map[string]any{"enabled": true, "url": iso, "tlsMode": "OneWay"}}}},
+		"empty networkBootConfig":   {operation: map[string]any{"networkBootConfig": map[string]any{}}, wantErr: true},
+		"empty http":                {operation: map[string]any{"networkBootConfig": map[string]any{"http": map[string]any{}}}, wantErr: true},
+		"pxe without enabled":       {operation: map[string]any{"networkBootConfig": map[string]any{"pxe": map[string]any{}}}, wantErr: true},
+		"secureBoot only":           {operation: map[string]any{"secureBoot": map[string]any{"enabled": true}}},
+		"secureBoot policy":         {operation: map[string]any{"secureBoot": map[string]any{"policy": "Custom"}}},
+		"unknown secureBoot policy": {operation: map[string]any{"secureBoot": map[string]any{"policy": "Factory"}}, wantErr: true},
+		"reset all keys":            {operation: map[string]any{"secureBoot": map[string]any{"resetKeys": map[string]any{"resetType": "DeleteAllKeys"}}}},
+		"reset one database":        {operation: map[string]any{"secureBoot": map[string]any{"resetKeys": map[string]any{"database": "dbx", "resetType": "ResetAllKeysToDefault"}}}},
+		"delete PK":                 {operation: map[string]any{"secureBoot": map[string]any{"resetKeys": map[string]any{"resetType": "DeletePK"}}}},
+		"DeletePK with a database":  {operation: map[string]any{"secureBoot": map[string]any{"resetKeys": map[string]any{"database": "db", "resetType": "DeletePK"}}}, wantErr: true},
+		"PK database":               {operation: map[string]any{"secureBoot": map[string]any{"resetKeys": map[string]any{"database": "PK", "resetType": "DeleteAllKeys"}}}, wantErr: true},
+		"two secureBoot changes":    {operation: map[string]any{"secureBoot": map[string]any{"enabled": true, "policy": "Custom"}}, wantErr: true},
+		"two operations":            {operation: map[string]any{"power": "On", "secureBoot": map[string]any{"enabled": true}}, wantErr: true},
+		"no operation":              {operation: map[string]any{"timeoutSeconds": int64(10)}, wantErr: true},
+		"legacy lowercase power":    {operation: map[string]any{"power": "on"}, wantErr: true},
+		"power status":              {operation: map[string]any{"power": "Status"}, wantErr: true},
+		"power graceful shutdown":   {operation: map[string]any{"power": "GracefulShutdown"}},
+		"power off":                 {operation: map[string]any{"power": "Off"}},
+		"power force off":           {operation: map[string]any{"power": "ForceOff"}, wantErr: true},
+		"boot device":               {operation: map[string]any{"bootDevice": map[string]any{"name": "USBCDROM", "override": "Persistent", "mode": "BIOS"}}},
+		"boot device without name":  {operation: map[string]any{"bootDevice": map[string]any{"override": "Once"}}, wantErr: true},
+		"redfish override name":     {operation: map[string]any{"bootDevice": map[string]any{"name": "Disk", "override": "Continuous"}}, wantErr: true},
+		"bmclib boot device":        {operation: map[string]any{"bootDevice": map[string]any{"name": "usb_cdrom"}}, wantErr: true},
+		"insert media":              {operation: map[string]any{"virtualMedia": map[string]any{"kind": "CD", "state": "Inserted", "url": iso}}},
+		"insert without url":        {operation: map[string]any{"virtualMedia": map[string]any{"kind": "CD", "state": "Inserted"}}, wantErr: true},
+		"eject media":               {operation: map[string]any{"virtualMedia": map[string]any{"kind": "CD", "state": "Ejected"}}},
+		"eject with url":            {operation: map[string]any{"virtualMedia": map[string]any{"kind": "CD", "state": "Ejected", "url": iso}}, wantErr: true},
+		"media without state":       {operation: map[string]any{"virtualMedia": map[string]any{"kind": "CD", "url": iso}}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -188,7 +211,7 @@ func TestBMCJobOperationsExactlyOne(t *testing.T) {
 }
 
 func TestHardwareNetworkInterfaceValidation(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "hardware.tinkerbell.org")
+	validate := newCRValidator(t, "hardware.tinkerbell.org")
 
 	tests := map[string]struct {
 		iface   map[string]any
@@ -208,6 +231,11 @@ func TestHardwareNetworkInterfaceValidation(t *testing.T) {
 		"ipv6 ntp server is a name":      {iface: map[string]any{"ipam": map[string]any{"ipv6": map[string]any{"ntpServers": []any{"pool.ntp.org"}}}}, wantErr: true},
 		"ipv4 prefix over 32":            {iface: map[string]any{"ipam": map[string]any{"ipv4": map[string]any{"address": "192.0.2.10", "prefix": int64(33)}}}, wantErr: true},
 		"ipv4 address without prefix":    {iface: map[string]any{"ipam": map[string]any{"ipv4": map[string]any{"address": "192.0.2.10"}}}, wantErr: true},
+		"ipv6 address without prefix":    {iface: map[string]any{"ipam": map[string]any{"ipv6": map[string]any{"address": "2001:db8::10"}}}, wantErr: true},
+		"ipv4 gateway outside subnet":    {iface: map[string]any{"ipam": map[string]any{"ipv4": map[string]any{"address": "192.0.2.10", "prefix": int64(24), "gateway": "198.51.100.1"}}}, wantErr: true},
+		"ipv6 gateway in subnet":         {iface: map[string]any{"ipam": map[string]any{"ipv6": map[string]any{"address": "2001:db8::10", "prefix": int64(64), "gateway": "2001:db8::1"}}}},
+		"ipv6 gateway outside subnet":    {iface: map[string]any{"ipam": map[string]any{"ipv6": map[string]any{"address": "2001:db8::10", "prefix": int64(64), "gateway": "2001:db8:1::1"}}}, wantErr: true},
+		"ipxe url unsupported scheme":    {iface: map[string]any{"netboot": map[string]any{"ipxe": map[string]any{"url": "ftp://192.0.2.1/auto.ipxe"}}}, wantErr: true},
 		"hostname with backslash":        {iface: map[string]any{"ipam": map[string]any{"hostname": `node\1`}}, wantErr: true},
 		"preferred over valid":           {iface: map[string]any{"dhcp": map[string]any{"ipv6": map[string]any{"preferredLifetimeSeconds": int64(7200), "validLifetimeSeconds": int64(3600)}}}, wantErr: true},
 		"preferred over default valid":   {iface: map[string]any{"dhcp": map[string]any{"ipv6": map[string]any{"preferredLifetimeSeconds": int64(604801)}}}, wantErr: true},
@@ -231,7 +259,7 @@ func TestHardwareNetworkInterfaceValidation(t *testing.T) {
 }
 
 func TestHardwareBMC(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "hardware.tinkerbell.org")
+	validate := newCRValidator(t, "hardware.tinkerbell.org")
 	caRef := map[string]any{"name": "bmc-ca", "key": "ca.crt"}
 
 	tests := map[string]struct {
@@ -245,12 +273,20 @@ func TestHardwareBMC(t *testing.T) {
 		"selection without providers":  {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{}}}, wantErr: true},
 		"repeated provider":            {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"Redfish", "Redfish"}}}, wantErr: true},
 		"bmclib provider name":         {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"gofish"}}}, wantErr: true},
-		"ca certificates":              {bmc: map[string]any{"tls": map[string]any{"caCertificatePEMConfigMapRef": caRef}}},
+		"ca bundle":                    {bmc: map[string]any{"tls": map[string]any{"caBundleConfigMapRef": caRef}}},
 		"verification disabled":        {bmc: map[string]any{"tls": map[string]any{"verificationDisabled": true}}},
-		"ca with verification off":     {bmc: map[string]any{"tls": map[string]any{"caCertificatePEMConfigMapRef": caRef, "verificationDisabled": true}}, wantErr: true},
+		"ca with verification off":     {bmc: map[string]any{"tls": map[string]any{"caBundleConfigMapRef": caRef, "verificationDisabled": true}}, wantErr: true},
 		"redfish port out of range":    {bmc: map[string]any{"providerOptions": map[string]any{"redfish": map[string]any{"port": int64(70000)}}}, wantErr: true},
 		"ipmitool port in range":       {bmc: map[string]any{"providerOptions": map[string]any{"ipmiTool": map[string]any{"port": int64(623)}}}},
 		"options for unselected works": {bmc: map[string]any{"providerSelection": map[string]any{"policy": "Only", "providers": []any{"IPMITool"}}, "providerOptions": map[string]any{"redfish": map[string]any{"port": int64(443)}}}},
+		"rpc":                          {bmc: map[string]any{"providerOptions": map[string]any{"rpc": map[string]any{"consumerURL": "https://rpc.example.com", "hmac": map[string]any{"secretRefs": map[string]any{"sha512": []any{map[string]any{"name": "hmac", "key": "current"}}}}}}}},
+		"rpc consumerURL not a URL":    {bmc: map[string]any{"providerOptions": map[string]any{"rpc": map[string]any{"consumerURL": "rpc.example.com"}}}, wantErr: true},
+		"rpc unknown hmac algorithm":   {bmc: map[string]any{"providerOptions": map[string]any{"rpc": map[string]any{"consumerURL": "https://rpc.example.com", "hmac": map[string]any{"secretRefs": map[string]any{"md5": []any{map[string]any{"name": "hmac", "key": "current"}}}}}}}, wantErr: true},
+		"rpc hmac ref without key":     {bmc: map[string]any{"providerOptions": map[string]any{"rpc": map[string]any{"consumerURL": "https://rpc.example.com", "hmac": map[string]any{"secretRefs": map[string]any{"sha256": []any{map[string]any{"name": "hmac"}}}}}}}, wantErr: true},
+		"credentials default keys":     {bmc: map[string]any{"credentialsSecretRef": map[string]any{"name": "bmc-creds"}}},
+		"credentials custom keys":      {bmc: map[string]any{"credentialsSecretRef": map[string]any{"name": "bmc-creds", "usernameKey": "user", "passwordKey": "pass"}}},
+		"credentials same keys":        {bmc: map[string]any{"credentialsSecretRef": map[string]any{"name": "bmc-creds", "usernameKey": "key", "passwordKey": "key"}}, wantErr: true},
+		"username key is password":     {bmc: map[string]any{"credentialsSecretRef": map[string]any{"name": "bmc-creds", "usernameKey": "password"}}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -262,30 +298,90 @@ func TestHardwareBMC(t *testing.T) {
 	}
 }
 
+func TestHardwareBoot(t *testing.T) {
+	validate := newCRValidator(t, "hardware.tinkerbell.org")
+	bmc := func(device string) map[string]any {
+		return map[string]any{"bmc": map[string]any{"host": "192.0.2.1", "virtualMediaDevice": device}}
+	}
+
+	tests := map[string]struct {
+		spec    map[string]any
+		wantErr bool
+	}{
+		"empty platform":              {spec: map[string]any{"platform": map[string]any{}}},
+		"x86_64 BIOS":                 {spec: map[string]any{"platform": map[string]any{"arch": "x86_64", "firmware": "BIOS"}}},
+		"BIOS without arch":           {spec: map[string]any{"platform": map[string]any{"firmware": "BIOS"}}},
+		"arm64 UEFI":                  {spec: map[string]any{"platform": map[string]any{"arch": "arm64", "firmware": "UEFI"}}},
+		"aarch64 BIOS":                {spec: map[string]any{"platform": map[string]any{"arch": "aarch64", "firmware": "BIOS"}}, wantErr: true},
+		"unknown firmware":            {spec: map[string]any{"platform": map[string]any{"firmware": "UEFISecureBoot"}}, wantErr: true},
+		"unknown arch":                {spec: map[string]any{"platform": map[string]any{"arch": "riscv64"}}, wantErr: true},
+		"virtual media device":        {spec: bmc("USBCDROM")},
+		"virtual media device is PXE": {spec: bmc("PXE"), wantErr: true},
+		"bmclib virtual media name":   {spec: bmc("usb_cdrom"), wantErr: true},
+		"serial console keys":         {spec: map[string]any{"bmc": map[string]any{"host": "192.0.2.1", "serialConsole": map[string]any{"authorizedKeys": []any{"ssh-ed25519 AAAA"}}}}},
+		"serial console without keys": {spec: map[string]any{"bmc": map[string]any{"host": "192.0.2.1", "serialConsole": map[string]any{"authorizedKeys": []any{}}}}, wantErr: true},
+		"serial console empty key":    {spec: map[string]any{"bmc": map[string]any{"host": "192.0.2.1", "serialConsole": map[string]any{"authorizedKeys": []any{""}}}}, wantErr: true},
+		"osie urls":                   {spec: map[string]any{"osie": map[string]any{"initrdURL": "http://192.0.2.1/initrd", "kernelURL": "https://example.com/vmlinuz"}}},
+		"osie kernelURL not http":     {spec: map[string]any{"osie": map[string]any{"kernelURL": "tftp://192.0.2.1/vmlinuz"}}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if errs := validate(map[string]any{"spec": tt.spec}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestHardwareReferenceNames(t *testing.T) {
+	validate := newCRValidator(t, "hardware.tinkerbell.org")
+	ref := map[string]any{"name": "registry-ca-cert", "resource": "secrets", "version": "v1"}
+
+	tests := map[string]struct {
+		name    string
+		wantErr bool
+	}{
+		"identifier":        {name: "registry_cert2"},
+		"contains a dash":   {name: "registry-cert", wantErr: true},
+		"starts with digit": {name: "2cert", wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			obj := map[string]any{"spec": map[string]any{"references": map[string]any{tt.name: ref}}}
+			if errs := validate(obj); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestWorkflowTaskTargets(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	validate := newCRValidator(t, "workflows.tinkerbell.org")
 	agent := func(id, key string) map[string]any {
 		return map[string]any{"id": id, "authentication": map[string]any{"wireguard": map[string]any{"publicKey": key}}}
 	}
 	const key = "q4Hc8Q2rG0b1m9q2Wc7gB2sGq0bR3iX9Uo8nKp1vT0E="
 	hardwareRef := map[string]any{"name": "machine1"}
+	onHardware := map[string]any{"hardwareRef": hardwareRef}
+	onAgent := func(id string) map[string]any { return map[string]any{"agentID": id} }
 
 	tests := map[string]struct {
 		agents  []any
 		task    map[string]any
 		wantErr bool
 	}{
-		"hardware task":            {task: map[string]any{"hardwareRef": hardwareRef}},
-		"workflow agent task":      {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1"}},
-		"both targets":             {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "hardwareRef": hardwareRef}, wantErr: true},
+		"hardware task":            {task: map[string]any{"target": onHardware}},
+		"workflow agent task":      {agents: []any{agent("switch-1", key)}, task: map[string]any{"target": onAgent("switch-1")}},
+		"both targets":             {agents: []any{agent("switch-1", key)}, task: map[string]any{"target": map[string]any{"agentID": "switch-1", "hardwareRef": hardwareRef}}, wantErr: true},
 		"no target":                {task: map[string]any{}, wantErr: true},
-		"agentID not in agents":    {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-2"}, wantErr: true},
-		"agentID without agents":   {task: map[string]any{"agentID": "switch-1"}, wantErr: true},
-		"boot on agent task":       {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "boot": map[string]any{"netbootPolicy": "EnabledDuringTask"}}, wantErr: true},
-		"hardwareRef without name": {task: map[string]any{"hardwareRef": map[string]any{}}, wantErr: true},
-		"OnCheckIn on agent task":  {agents: []any{agent("switch-1", key)}, task: map[string]any{"agentID": "switch-1", "renderPolicy": "OnCheckIn"}},
-		"unknown renderPolicy":     {task: map[string]any{"hardwareRef": hardwareRef, "renderPolicy": "Later"}, wantErr: true},
-		"invalid agent public key": {agents: []any{agent("switch-1", "not-a-key")}, task: map[string]any{"agentID": "switch-1"}, wantErr: true},
+		"empty target":             {task: map[string]any{"target": map[string]any{}}, wantErr: true},
+		"agentID not in agents":    {agents: []any{agent("switch-1", key)}, task: map[string]any{"target": onAgent("switch-2")}, wantErr: true},
+		"agentID without agents":   {task: map[string]any{"target": onAgent("switch-1")}, wantErr: true},
+		"boot on agent task":       {agents: []any{agent("switch-1", key)}, task: map[string]any{"target": onAgent("switch-1"), "boot": map[string]any{"netbootPolicy": "EnabledDuringTask"}}, wantErr: true},
+		"hardwareRef without name": {task: map[string]any{"target": map[string]any{"hardwareRef": map[string]any{}}}, wantErr: true},
+		"OnCheckIn on agent task":  {agents: []any{agent("switch-1", key)}, task: map[string]any{"target": onAgent("switch-1"), "renderPolicy": "OnCheckIn"}},
+		"unknown renderPolicy":     {task: map[string]any{"target": onHardware, "renderPolicy": "Later"}, wantErr: true},
+		"invalid agent public key": {agents: []any{agent("switch-1", "not-a-key")}, task: map[string]any{"target": onAgent("switch-1")}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -303,9 +399,9 @@ func TestWorkflowTaskTargets(t *testing.T) {
 
 	t.Run("boot-only task built in Go", func(t *testing.T) {
 		task := v1alpha2.WorkflowTask{
-			Name:        "boot-only",
-			HardwareRef: &v1alpha2.SimpleReference{Name: "machine1"},
-			Boot:        &v1alpha2.Boot{NetbootPolicy: v1alpha2.NetbootPolicyEnabledDuringTask},
+			Name:   "boot-only",
+			Target: v1alpha2.WorkflowTaskTarget{HardwareRef: &v1alpha2.SimpleReference{Name: "machine1"}},
+			Boot:   &v1alpha2.Boot{NetbootPolicy: v1alpha2.NetbootPolicyEnabledDuringTask},
 		}
 		b, err := json.Marshal(task)
 		if err != nil {
@@ -321,7 +417,7 @@ func TestWorkflowTaskTargets(t *testing.T) {
 	})
 
 	t.Run("renderPolicy defaults to OnCreate", func(t *testing.T) {
-		task := map[string]any{"name": "entry", "hardwareRef": hardwareRef, "taskRef": map[string]any{"name": "example"}}
+		task := map[string]any{"name": "entry", "target": onHardware, "taskRef": map[string]any{"name": "example"}}
 		if errs := validate(map[string]any{"spec": map[string]any{"tasks": []any{task}}}); len(errs) > 0 {
 			t.Fatalf("unexpected errors: %v", errs)
 		}
@@ -332,9 +428,9 @@ func TestWorkflowTaskTargets(t *testing.T) {
 }
 
 func TestWorkflowTaskNames(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	validate := newCRValidator(t, "workflows.tinkerbell.org")
 	entry := func(name string) map[string]any {
-		e := map[string]any{"hardwareRef": map[string]any{"name": "machine1"}, "taskRef": map[string]any{"name": "example"}}
+		e := map[string]any{"target": map[string]any{"hardwareRef": map[string]any{"name": "machine1"}}, "taskRef": map[string]any{"name": "example"}}
 		if name != "" {
 			e["name"] = name
 		}
@@ -360,7 +456,7 @@ func TestWorkflowTaskNames(t *testing.T) {
 }
 
 func TestWorkflowTaskBoot(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	validate := newCRValidator(t, "workflows.tinkerbell.org")
 	iso := map[string]any{"url": "https://example.com/captain.iso"}
 	custom := map[string]any{"preOperations": []any{map[string]any{"power": "On"}}}
 
@@ -369,25 +465,25 @@ func TestWorkflowTaskBoot(t *testing.T) {
 		taskRef bool
 		wantErr bool
 	}{
-		"netboot":                 {boot: map[string]any{"method": "Netboot"}, taskRef: true},
-		"iso":                     {boot: map[string]any{"method": "ISO", "iso": iso}, taskRef: true},
-		"custom":                  {boot: map[string]any{"method": "Custom", "custom": custom}, taskRef: true},
-		"netbootPolicy only":      {boot: map[string]any{"netbootPolicy": "EnabledDuringTask"}, taskRef: true},
-		"boot only, no taskRef":   {boot: map[string]any{"method": "Netboot"}},
-		"neither boot nor task":   {wantErr: true},
-		"empty boot":              {boot: map[string]any{}, taskRef: true, wantErr: true},
-		"ISO without iso":         {boot: map[string]any{"method": "ISO"}, taskRef: true, wantErr: true},
-		"iso without method":      {boot: map[string]any{"iso": iso}, taskRef: true, wantErr: true},
-		"iso with method Custom":  {boot: map[string]any{"method": "Custom", "custom": custom, "iso": iso}, taskRef: true, wantErr: true},
-		"Custom without custom":   {boot: map[string]any{"method": "Custom"}, taskRef: true, wantErr: true},
-		"custom with method ISO":  {boot: map[string]any{"method": "ISO", "iso": iso, "custom": custom}, taskRef: true, wantErr: true},
-		"custom without method":   {boot: map[string]any{"custom": custom}, taskRef: true, wantErr: true},
-		"iso without url":         {boot: map[string]any{"method": "ISO", "iso": map[string]any{}}, taskRef: true, wantErr: true},
-		"lowercase legacy method": {boot: map[string]any{"method": "netboot"}, taskRef: true, wantErr: true},
+		"netboot":                          {boot: map[string]any{"method": "Netboot"}, taskRef: true},
+		"isoBoot with url":                 {boot: map[string]any{"method": "ISOBoot", "isoBoot": iso}, taskRef: true},
+		"ISOBoot using the Hardware's ISO": {boot: map[string]any{"method": "ISOBoot"}, taskRef: true},
+		"customBoot":                       {boot: map[string]any{"method": "CustomBoot", "customBoot": custom}, taskRef: true},
+		"netbootPolicy only":               {boot: map[string]any{"netbootPolicy": "EnabledDuringTask"}, taskRef: true},
+		"boot only, no taskRef":            {boot: map[string]any{"method": "Netboot"}},
+		"neither boot nor task":            {wantErr: true},
+		"empty boot":                       {boot: map[string]any{}, taskRef: true, wantErr: true},
+		"empty isoBoot":                    {boot: map[string]any{"method": "ISOBoot", "isoBoot": map[string]any{}}, taskRef: true, wantErr: true},
+		"isoBoot without method":           {boot: map[string]any{"isoBoot": iso}, taskRef: true, wantErr: true},
+		"isoBoot with method CustomBoot":   {boot: map[string]any{"method": "CustomBoot", "customBoot": custom, "isoBoot": iso}, taskRef: true, wantErr: true},
+		"CustomBoot without customBoot":    {boot: map[string]any{"method": "CustomBoot"}, taskRef: true, wantErr: true},
+		"customBoot with method ISOBoot":   {boot: map[string]any{"method": "ISOBoot", "customBoot": custom}, taskRef: true, wantErr: true},
+		"customBoot without method":        {boot: map[string]any{"customBoot": custom}, taskRef: true, wantErr: true},
+		"lowercase legacy method":          {boot: map[string]any{"method": "isoboot"}, taskRef: true, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			task := map[string]any{"name": "entry", "hardwareRef": map[string]any{"name": "machine1"}}
+			task := map[string]any{"name": "entry", "target": map[string]any{"hardwareRef": map[string]any{"name": "machine1"}}}
 			if tt.boot != nil {
 				task["boot"] = tt.boot
 			}
@@ -402,15 +498,18 @@ func TestWorkflowTaskBoot(t *testing.T) {
 }
 
 func TestWorkflowSpecImmutable(t *testing.T) {
-	validate := newCRUpdateValidator(t, "v1alpha2", "workflows.tinkerbell.org")
+	validate := newCRUpdateValidator(t, "workflows.tinkerbell.org")
+	task := func(name string) map[string]any {
+		return map[string]any{
+			"name":    name,
+			"target":  map[string]any{"hardwareRef": map[string]any{"name": "machine1"}},
+			"taskRef": map[string]any{"name": "example"},
+		}
+	}
 	workflow := func(modify func(spec map[string]any)) map[string]any {
 		spec := map[string]any{
 			"timeoutSeconds": int64(600),
-			"tasks": []any{map[string]any{
-				"name":        "provision",
-				"hardwareRef": map[string]any{"name": "machine1"},
-				"taskRef":     map[string]any{"name": "example"},
-			}},
+			"tasks":          []any{task("prepare"), task("provision")},
 		}
 		if modify != nil {
 			modify(spec)
@@ -429,6 +528,7 @@ func TestWorkflowSpecImmutable(t *testing.T) {
 		"change task ref": {modify: func(s map[string]any) {
 			s["tasks"].([]any)[0].(map[string]any)["taskRef"] = map[string]any{"name": "other"}
 		}, wantErr: true},
+		"reorder tasks": {modify: func(s map[string]any) { s["tasks"] = []any{task("provision"), task("prepare")} }, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -437,10 +537,16 @@ func TestWorkflowSpecImmutable(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("remove spec", func(t *testing.T) {
+		if errs := validate(map[string]any{}, workflow(nil)); len(errs) == 0 {
+			t.Error("got no errors, want an error")
+		}
+	})
 }
 
 func TestTaskActionNames(t *testing.T) {
-	validate := newCRValidator(t, "v1alpha2", "tasks.tinkerbell.org")
+	validate := newCRValidator(t, "tasks.tinkerbell.org")
 	action := func(name string) map[string]any {
 		return map[string]any{"name": name, "image": "alpine"}
 	}
@@ -456,6 +562,27 @@ func TestTaskActionNames(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			if errs := validate(map[string]any{"spec": map[string]any{"actions": tt.actions}}); (len(errs) > 0) != tt.wantErr {
+				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPolicyWorkflowTaskConfig(t *testing.T) {
+	validate := newCRValidator(t, "policies.tinkerbell.org")
+
+	tests := map[string]struct {
+		task    map[string]any
+		wantErr bool
+	}{
+		"with taskRef":    {task: map[string]any{"name": "provision", "taskRef": map[string]any{"name": "example"}}},
+		"without taskRef": {task: map[string]any{"name": "provision"}, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			rule := map[string]any{"config": map[string]any{"tasks": []any{tt.task}}}
+			obj := map[string]any{"spec": map[string]any{"rules": map[string]any{"workflowAutoCreation": []any{rule}}}}
+			if errs := validate(obj); (len(errs) > 0) != tt.wantErr {
 				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
 			}
 		})

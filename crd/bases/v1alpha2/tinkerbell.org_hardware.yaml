@@ -21,12 +21,7 @@ spec:
     singular: hardware
   scope: Namespaced
   versions:
-  - additionalPrinterColumns:
-    - jsonPath: .metadata.annotations['tinkerbell.org/disabled']
-      name: Disabled
-      priority: 1
-      type: string
-    name: v1alpha2
+  - name: v1alpha2
     schema:
       openAPIV3Schema:
         description: Hardware is the Schema for the Hardware API.
@@ -52,18 +47,30 @@ spec:
             description: HardwareSpec defines the desired state of Hardware.
             properties:
               agent:
+                description: Agent is the identity of the Agent that runs on the Hardware.
                 properties:
                   authentication:
-                    description: Authentication
+                    description: Authentication is how the Agent proves its identity.
                     properties:
                       tpm:
+                        description: TPM authenticates the Agent by its TPM's endorsement
+                          key.
                         properties:
                           ekPublicKeyHash:
+                            description: |-
+                              EKPublicKeyHash is the SHA-256 hash of the TPM's endorsement key public key, as 64
+                              lowercase hex characters.
+                            pattern: ^[0-9a-f]{64}$
                             type: string
                         type: object
                       wireguard:
+                        description: Wireguard authenticates the Agent by its WireGuard
+                          key.
                         properties:
                           publicKey:
+                            description: PublicKey is the Agent's WireGuard public
+                              key, base64 encoded.
+                            pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$
                             type: string
                         type: object
                     type: object
@@ -74,42 +81,56 @@ spec:
                       It is typically the MAC address of the primary network interface.
                     type: string
                 type: object
-              arch:
-                description: |-
-                  Arch represents the Hardware's architecture type.
-                  For example: x86_64, amd64, aarch64, arm64, etc.
-                type: string
-              auto:
-                description: Auto is the configuration for the automatic capabilities.
-                properties:
-                  enrollmentEnabled:
-                    description: |-
-                      EnrollmentEnabled enables automatic enrollment of the Hardware.
-                      When set to true, auto enrollment will create Workflows for this Hardware.
-                      Unset is equivalent to false.
-                    type: boolean
-                type: object
               bmc:
-                description: BMC is how to connect to the Hardware's BMC (Baseboard
-                  Management Controller).
+                description: |-
+                  BMC is how to connect to the Hardware's BMC (Baseboard Management Controller) and how the BMC
+                  behaves.
                 properties:
-                  credentialsRef:
+                  credentialsSecretRef:
                     description: |-
-                      CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
-                      The Secret must contain username and password keys.
+                      CredentialsSecretRef references the Secret that holds the username and password for
+                      authenticating to the BMC.
                       This is optional as it is not required when using the RPC provider.
                     properties:
                       name:
-                        description: Name of the object.
+                        description: Name of the Secret.
+                        minLength: 1
+                        type: string
+                      passwordKey:
+                        description: |-
+                          PasswordKey is the key within the Secret's data that holds the password.
+                          Unset means "password".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      usernameKey:
+                        description: |-
+                          UsernameKey is the key within the Secret's data that holds the username.
+                          Unset means "username".
+                        maxLength: 253
                         minLength: 1
                         type: string
                     required:
                     - name
                     type: object
+                    x-kubernetes-validations:
+                    - message: usernameKey and passwordKey must differ
+                      rule: '(has(self.usernameKey) ? self.usernameKey : ''username'')
+                        != (has(self.passwordKey) ? self.passwordKey : ''password'')'
                   host:
                     description: Host is the IP address or hostname of the BMC.
                     minLength: 1
                     type: string
+                  jobs:
+                    description: Jobs contains configuration for job execution on
+                      the BMC.
+                    properties:
+                      disabled:
+                        description: |-
+                          Disabled indicates whether Job.bmc execution on the BMC is disabled.
+                          Unset is equivalent to false.
+                        type: boolean
+                    type: object
                   providerOptions:
                     description: |-
                       ProviderOptions contains provider specific options. Options for a provider configure it only;
@@ -137,9 +158,9 @@ spec:
                           IntelAMT provider.
                         properties:
                           hostScheme:
-                            default: http
-                            description: HostScheme determines whether to use http
-                              or https for intelAMT calls.
+                            description: |-
+                              HostScheme determines whether to use http or https for intelAMT calls.
+                              Unset means http.
                             enum:
                             - http
                             - https
@@ -200,8 +221,11 @@ spec:
                           consumerURL:
                             description: |-
                               ConsumerURL is the URL where an rpc consumer/listener is running
-                              and to which we will send and receive all notifications.
+                              and to which we will send and receive all notifications. It must be an http or https URL.
                             type: string
+                            x-kubernetes-validations:
+                            - message: consumerURL must be a valid http or https URL
+                              rule: isURL(self) && url(self).getScheme() in ['http','https']
                           experimental:
                             description: Experimental options.
                             properties:
@@ -223,24 +247,34 @@ spec:
                                   AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
                                   Unset is equivalent to false.
                                 type: boolean
-                              secrets:
+                              secretRefs:
                                 additionalProperties:
                                   items:
-                                    description: SimpleReference identifies an object
-                                      by name in the same namespace as the referring
-                                      object.
+                                    description: |-
+                                      SecretKeyReference references a specific key within a Secret in the same namespace as the
+                                      object that holds the reference.
                                     properties:
+                                      key:
+                                        description: Key within the Secret's data.
+                                        minLength: 1
+                                        type: string
                                       name:
-                                        description: Name of the object.
+                                        description: Name of the Secret.
                                         minLength: 1
                                         type: string
                                     required:
+                                    - key
                                     - name
                                     type: object
                                   type: array
-                                description: Secrets are a map of algorithms to secrets
-                                  used for signing.
+                                description: SecretRefs maps each algorithm to the
+                                  Secret keys whose values are used for signing.
+                                maxProperties: 2
                                 type: object
+                                x-kubernetes-validations:
+                                - message: secretRefs algorithms must be sha256 or
+                                    sha512
+                                  rule: self.all(k, k in ['sha256', 'sha512'])
                             type: object
                           logNotificationsDisabled:
                             description: |-
@@ -256,8 +290,13 @@ spec:
                                   use for the rpc request notification.
                                 type: string
                               httpMethod:
-                                description: HTTPMethod is the HTTP method to use
-                                  for the rpc request notification.
+                                description: |-
+                                  HTTPMethod is the HTTP method to use for the rpc request notification.
+                                  Unset means POST.
+                                enum:
+                                - POST
+                                - PUT
+                                - PATCH
                                 type: string
                               staticHeaders:
                                 additionalProperties:
@@ -344,17 +383,36 @@ spec:
                     - policy
                     - providers
                     type: object
+                  serialConsole:
+                    description: SerialConsole is access to the Hardware's serial
+                      console through the BMC.
+                    properties:
+                      authorizedKeys:
+                        description: |-
+                          AuthorizedKeys are the SSH public keys allowed to connect to the serial console, in
+                          OpenSSH authorized_keys format.
+                        items:
+                          maxLength: 16384
+                          minLength: 1
+                          type: string
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - authorizedKeys
+                    type: object
                   tls:
                     description: |-
                       TLS is how the BMC's TLS certificate is verified.
                       Unset means it is verified against the system's trusted CAs.
                     properties:
-                      caCertificatePEMConfigMapRef:
+                      caBundleConfigMapRef:
                         description: |-
-                          CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
-                          object that holds the connection, that holds the PEM-encoded CA certificates to verify the
-                          BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
-                          secret, so it lives in a ConfigMap rather than a Secret.
+                          CABundleConfigMapRef references the key of a ConfigMap, in the namespace of the object that
+                          holds the connection, that holds the PEM-encoded CA certificates to verify the BMC's
+                          certificate against, instead of the system's trusted CAs. A CA certificate isn't secret, so
+                          it lives in a ConfigMap rather than a Secret.
                         properties:
                           key:
                             description: Key within the ConfigMap's data.
@@ -375,23 +433,30 @@ spec:
                         type: boolean
                     type: object
                     x-kubernetes-validations:
-                    - message: caCertificatePEMConfigMapRef can't be set when verificationDisabled
+                    - message: caBundleConfigMapRef can't be set when verificationDisabled
                         is true
-                      rule: '!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                      rule: '!(has(self.caBundleConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                  virtualMediaDevice:
+                    description: |-
+                      VirtualMediaDevice is the boot device the BMC presents virtual media as. It describes the
+                      BMC; Tinkerbell doesn't change BMC settings to match it.
+                      Unset means CDROM.
+                    enum:
+                    - CDROM
+                    - USBCDROM
+                    - USB
+                    type: string
                 required:
                 - host
                 type: object
-              bootMode:
-                default: UEFI
-                description: BootMode is the firmware interface the Hardware boots
-                  with. One of UEFI or BIOS.
-                enum:
-                - UEFI
-                - BIOS
-                type: string
               instance:
-                description: Instance describes data that is less permanent than any
-                  physical attributes of the Hardware.
+                description: "Instance describes data that is less permanent than
+                  any physical attributes of the Hardware.\n\nMetaData, NetworkConfig,
+                  UserData and VendorData can be Go templates\n(https://pkg.go.dev/text/template).
+                  A template reads this Hardware object as .hardware and the\nobjects
+                  in References as .references. For example:\n\n\t{{ .hardware.spec.vars.greeting
+                  }}\n\t{{ (index .hardware.spec.networkInterfaces \"52:54:00:41:05:c6\").ipam.ipv4.address
+                  }}\n\t{{ index .references.registryCert.data \"ca.crt\" }}"
                 properties:
                   lookupID:
                     description: |-
@@ -410,187 +475,34 @@ spec:
 
                       This field does not support templating. The value is stored and indexed as-is.
                     type: string
-                  metadata:
+                  metaData:
                     description: |-
-                      Metadata is data following the cloud-init NoCloud datasource for meta-data.
+                      MetaData is data following the cloud-init NoCloud datasource for meta-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#meta-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
                   networkConfig:
                     description: |-
                       NetworkConfig is config following the cloud-init NoCloud datasource for network configuration.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#network-config
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
-                  osie:
-                    description: OSIE (Operating System Installation Environment)
-                      configuration.
-                    properties:
-                      files:
-                        description: Files, when defined, is the set of additional
-                          files to be made available to the OSIE (Operating System
-                          Installation Environment).
-                        items:
-                          description: |-
-                            OSIEFile represents a file to be made available to the OSIE (Operating System Installation Environment).
-                            All files are relative to the default /osie_files directory in the OSIE (Operating System Installation Environment).
-                          properties:
-                            contents:
-                              description: Contents is the contents of the file.
-                              type: string
-                            mode:
-                              description: |-
-                                Mode is the file's permission bits as an octal string, e.g. "0644", "644" or "0o644".
-                                Only permission bits are allowed (max "0777"); setuid, setgid and sticky bits are rejected.
-                                Symbolic forms like "rw-r--r--" and decimal values are invalid.
-                                Omitted or "0" means the default, "0400" (read-only for the owner).
-                              maxLength: 8
-                              pattern: ^(0[oO])?0*[0-7]{1,3}$
-                              type: string
-                            path:
-                              description: |-
-                                Path is the file path where the file should be made available within the default /osie_files directory in the OSIE (Operating System Installation Environment).
-                                A leading "/" is ignored. Empty, "." and ".." segments are not allowed.
-                              maxLength: 255
-                              pattern: ^/?[^/]+(/[^/]+)*$
-                              type: string
-                              x-kubernetes-validations:
-                              - message: path must not contain '.' or '..' segments
-                                rule: '!self.split(''/'').exists(s, s == ''.'' ||
-                                  s == ''..'')'
-                          required:
-                          - path
-                          type: object
-                        maxItems: 64
-                        type: array
-                        x-kubernetes-list-type: atomic
-                        x-kubernetes-validations:
-                        - message: osieFiles paths must be unique
-                          rule: 'self.all(a, self.exists_one(b, (b.path.startsWith(''/'')
-                            ? b.path.substring(1) : b.path) == (a.path.startsWith(''/'')
-                            ? a.path.substring(1) : a.path)))'
-                        - message: an osieFiles path must not be the parent directory
-                            of another
-                          rule: 'self.all(a, !self.exists(b, (b.path.startsWith(''/'')
-                            ? b.path.substring(1) : b.path).startsWith((a.path.startsWith(''/'')
-                            ? a.path.substring(1) : a.path) + ''/'')))'
-                      initrdURL:
-                        description: InitrdURL, when defined, overrides the default
-                          initrd URL.
-                        type: string
-                      isoURL:
-                        description: |-
-                          ISOURL, when defined, overrides is the default source URL where the Operating System Installation Environment (OSIE) ISO lives.
-                          It must be a valid URL and must have a Scheme of HTTP or HTTPS.
-                        type: string
-                        x-kubernetes-validations:
-                        - message: isoURL must be a valid http or https URL
-                          rule: self == '' || (isURL(self) && url(self).getScheme()
-                            in ['http','https'])
-                      kernelParams:
-                        description: |-
-                          KernelParams, when defined, overrides the default kernel parameters passed to the kernel command line when launching the OSIE.
-                          Typically they will be in the format "key=value" and align with the Linux Kernel
-                          and OSIE documentation, but they can be any string.
-                        items:
-                          type: string
-                        type: array
-                        x-kubernetes-list-type: atomic
-                      kernelURL:
-                        description: KernelURL, when defined, overrides the default
-                          URL to a kernel image.
-                        type: string
-                    type: object
-                  sshKeys:
-                    description: SSHKeys are public SSH keys associated with this
-                      Hardware.
-                    items:
-                      type: string
-                    type: array
-                    x-kubernetes-list-type: set
                   userData:
                     description: |-
                       UserData is data following the cloud-init NoCloud datasource for user-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#user-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
-                  vars:
-                    additionalProperties:
-                      type: string
-                    description: Vars are custom variables that can be filled with
-                      arbitrary key-value pairs.
-                    type: object
                   vendorData:
                     description: |-
                       VendorData is data following the cloud-init NoCloud datasource for vendor-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#vendor-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
-                  workflowsDisabled:
-                    description: |-
-                      WorkflowsDisabled, when true, prevents Workflows that reference this Hardware from running.
-                      Unset is equivalent to false.
-                    type: boolean
                 type: object
               networkInterfaces:
                 additionalProperties:
@@ -610,11 +522,11 @@ spec:
                                 Unset is equivalent to false.
                               type: boolean
                             leaseTimeSeconds:
-                              default: 604800
                               description: |-
                                 LeaseTimeSeconds is the lease time to serve. DHCP option 51.
                                 The maximum is the largest uint32, as defined by RFC 2132 § 9.2
                                 (https://www.rfc-editor.org/rfc/rfc2132.html#section-9.2).
+                                Unset means 604800 (7 days).
                               format: int64
                               maximum: 4294967295
                               minimum: 0
@@ -648,11 +560,10 @@ spec:
                               minimum: 0
                               type: integer
                             validLifetimeSeconds:
-                              default: 604800
                               description: |-
                                 ValidLifetimeSeconds is the valid lifetime in seconds for IPv6 addresses
                                 assigned via IA_NA. Included in replies to Solicit/Request messages.
-                                4294967295 basically means infinity.
+                                4294967295 basically means infinity. Unset means 604800 (7 days).
                               format: int64
                               maximum: 4294967295
                               minimum: 0
@@ -660,8 +571,8 @@ spec:
                           type: object
                           x-kubernetes-validations:
                           - message: preferredLifetimeSeconds must not exceed validLifetimeSeconds
-                            rule: '!has(self.preferredLifetimeSeconds) || !has(self.validLifetimeSeconds)
-                              || self.preferredLifetimeSeconds <= self.validLifetimeSeconds'
+                            rule: '!has(self.preferredLifetimeSeconds) || self.preferredLifetimeSeconds
+                              <= self.?validLifetimeSeconds.orValue(604800)'
                       type: object
                     ipam:
                       description: IPAM is the IP address management for this interface.
@@ -713,9 +624,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                             domainSearchList:
-                              description: DomainSearchList to serve via DHCPv6 option
-                                24 (RFC 3646) and DHCPv4 option 15 (or 119) (RFC 3397).
-                                They must be listed in order of priority.
+                              description: DomainSearchList to serve via DHCPv4 option
+                                119 (RFC 3397) and DHCPv6 option 24 (RFC 3646). They
+                                must be listed in order of priority.
                               items:
                                 type: string
                               maxItems: 32
@@ -725,6 +636,7 @@ spec:
                               description: |-
                                 Gateway is the default gateway address. It is served as DHCPv4 option 3. DHCPv6 cannot serve a
                                 default gateway, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                                It must be in the subnet of Address and Prefix. An IPv6 gateway can instead be link-local.
                               maxLength: 45
                               type: string
                             nameservers:
@@ -752,13 +664,23 @@ spec:
                             prefix:
                               description: |-
                                 Prefix is the subnet prefix length, for example 24 for an IPv4 /24 or 64 for an IPv6 /64.
-                                It is required for an IPv4 address and must be at most 32 for IPv4. DHCPv6 cannot serve a
+                                It is required when Address is set and must be at most 32 for IPv4. DHCPv6 cannot serve a
                                 prefix length, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
                               format: int32
                               maximum: 128
                               minimum: 1
                               type: integer
                           type: object
+                          x-kubernetes-validations:
+                          - message: ipv4.gateway must be in the subnet of ipv4.address
+                              and ipv4.prefix
+                            rule: '!has(self.address) || !has(self.prefix) || !has(self.gateway)
+                              || self.prefix > 32 || !isIP(self.address) || !isIP(self.gateway)
+                              || ip(self.address).family() != 4 || ip(self.gateway).family()
+                              != 4 || cidr(self.address + ''/'' + (self.prefix >=
+                              10 ? [''0'', ''1'', ''2'', ''3''][self.prefix / 10]
+                              : '''') + [''0'', ''1'', ''2'', ''3'', ''4'', ''5'',
+                              ''6'', ''7'', ''8'', ''9''][self.prefix % 10]).containsIP(self.gateway)'
                         ipv6:
                           description: IPv6 is the IPv6 address and associated network
                             info.
@@ -799,9 +721,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                             domainSearchList:
-                              description: DomainSearchList to serve via DHCPv6 option
-                                24 (RFC 3646) and DHCPv4 option 15 (or 119) (RFC 3397).
-                                They must be listed in order of priority.
+                              description: DomainSearchList to serve via DHCPv4 option
+                                119 (RFC 3397) and DHCPv6 option 24 (RFC 3646). They
+                                must be listed in order of priority.
                               items:
                                 type: string
                               maxItems: 32
@@ -811,6 +733,7 @@ spec:
                               description: |-
                                 Gateway is the default gateway address. It is served as DHCPv4 option 3. DHCPv6 cannot serve a
                                 default gateway, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                                It must be in the subnet of Address and Prefix. An IPv6 gateway can instead be link-local.
                               maxLength: 45
                               type: string
                             nameservers:
@@ -838,20 +761,31 @@ spec:
                             prefix:
                               description: |-
                                 Prefix is the subnet prefix length, for example 24 for an IPv4 /24 or 64 for an IPv6 /64.
-                                It is required for an IPv4 address and must be at most 32 for IPv4. DHCPv6 cannot serve a
+                                It is required when Address is set and must be at most 32 for IPv4. DHCPv6 cannot serve a
                                 prefix length, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
                               format: int32
                               maximum: 128
                               minimum: 1
                               type: integer
                           type: object
+                          x-kubernetes-validations:
+                          - message: ipv6.gateway must be link-local or in the subnet
+                              of ipv6.address and ipv6.prefix
+                            rule: '!has(self.address) || !has(self.prefix) || !has(self.gateway)
+                              || !isIP(self.address) || !isIP(self.gateway) || ip(self.address).family()
+                              != 6 || ip(self.gateway).family() != 6 || ip(self.gateway).isLinkLocalUnicast()
+                              || cidr(self.address + ''/'' + (self.prefix >= 100 ?
+                              ''1'' : '''') + (self.prefix >= 10 ? [''0'', ''1'',
+                              ''2'', ''3'', ''4'', ''5'', ''6'', ''7'', ''8'', ''9''][(self.prefix
+                              / 10) % 10] : '''') + [''0'', ''1'', ''2'', ''3'', ''4'',
+                              ''5'', ''6'', ''7'', ''8'', ''9''][self.prefix % 10]).containsIP(self.gateway)'
                         vlanID:
-                          description: VLANID is the VLAN ID, between 0 and 4096,
-                            that this interface is on. DHCPv4 option 43 suboption
-                            116.
+                          description: |-
+                            VLANID is the VLAN ID, from 1 to 4094, that this interface is on. DHCPv4 option 43 suboption 116.
+                            0 and 4095 are reserved by IEEE 802.1Q.
                           format: int32
-                          maximum: 4096
-                          minimum: 0
+                          maximum: 4094
+                          minimum: 1
                           type: integer
                       type: object
                       x-kubernetes-validations:
@@ -894,6 +828,8 @@ spec:
                           <= 32'
                       - message: ipv4.prefix is required when ipv4.address is set
                         rule: '!has(self.ipv4) || !has(self.ipv4.address) || has(self.ipv4.prefix)'
+                      - message: ipv6.prefix is required when ipv6.address is set
+                        rule: '!has(self.ipv6) || !has(self.ipv6.address) || has(self.ipv6.prefix)'
                     netboot:
                       description: Netboot configuration.
                       properties:
@@ -913,6 +849,7 @@ spec:
                                 Used for explicit boot file configuration, required by some network boot clients
                                 like NVIDIA NVOS switches.
                                 If specified, TFTPServerName must also be specified.
+                              maxLength: 255
                               type: string
                             tftpServerName:
                               description: |-
@@ -920,6 +857,7 @@ spec:
                                 Used for explicit TFTP server configuration, required by some network boot clients
                                 like NVIDIA NVOS switches.
                                 If specified, BootFileName must also be specified.
+                              maxLength: 255
                               type: string
                           type: object
                           x-kubernetes-validations:
@@ -977,8 +915,13 @@ spec:
                             url:
                               description: |-
                                 URL, when defined, overrides the Tinkerbell iPXE script and uses iPXE's chainloading capabilities
-                                to download and run the script at the defined URL.
+                                to download and run the script at the defined URL. It must be a tftp, http or https URL.
+                              maxLength: 2048
                               type: string
+                              x-kubernetes-validations:
+                              - message: url must be a valid tftp, http or https URL
+                                rule: self == '' || (isURL(self) && url(self).getScheme()
+                                  in ['tftp','http','https'])
                           type: object
                           x-kubernetes-validations:
                           - message: script and url are mutually exclusive
@@ -1009,7 +952,7 @@ spec:
                                 This is an internal URI rewrite. The Raspberry Pi will always request files from the TFTPPrefix.
                                 This field defines a common backend location for the generic firmware files, which will be used for all other files and binaries.
                                 A Raspberry Pi will still request all files from the TFTPPrefix, but Tinkerbell will serve files from FirmwarePath when the request path starts with the Pi's serial number.
-                                For example, if FirmwarePath is set to "captainos/rpi-firmware", then a request for "<PiSerialNum>/start4.elf" will be served from "rpi-firmware/start4.elf" in Tinkerbell's filesystem.
+                                For example, if FirmwarePath is set to "captainos/rpi-firmware", then a request for "<PiSerialNum>/start4.elf" will be served from "captainos/rpi-firmware/start4.elf" in Tinkerbell's filesystem.
                                 There are 3 main purposes for this:
                                 1. avoid having to duplicate firmware files for each Raspberry Pi.
                                 2. allow each Hardware object to specify a different set of firmware files if needed.
@@ -1017,9 +960,10 @@ spec:
                               type: string
                             serialNumber:
                               description: |-
-                                SerialNumber is the Raspberry Pi's serial number.
-                                This can be the full serial number or just the last 8 characters.
+                                SerialNumber is the Raspberry Pi's serial number, in lowercase hex.
+                                This can be the full 16 character serial number or just the last 8 characters.
                                 To use any of the fields in the RPI struct, SerialNumber must be specified to allow Tinkerbell to associate this configuration with the correct Raspberry Pi.
+                              pattern: ^([0-9a-f]{8}|[0-9a-f]{16})$
                               type: string
                           required:
                           - serialNumber
@@ -1030,6 +974,120 @@ spec:
                   configuration for a network interface.
                 maxProperties: 64
                 type: object
+              osie:
+                description: OSIE (Operating System Installation Environment) configuration.
+                properties:
+                  files:
+                    description: Files, when defined, is the set of additional files
+                      to be made available to the OSIE (Operating System Installation
+                      Environment).
+                    items:
+                      description: |-
+                        OSIEFile represents a file to be made available to the OSIE (Operating System Installation Environment).
+                        All files are relative to the default /osie_files directory in the OSIE (Operating System Installation Environment).
+                      properties:
+                        contents:
+                          description: Contents is the contents of the file.
+                          type: string
+                        mode:
+                          description: |-
+                            Mode is the file's permission bits as an octal string, e.g. "0644", "644" or "0o644".
+                            Only permission bits are allowed (max "0777"); setuid, setgid and sticky bits are rejected.
+                            Symbolic forms like "rw-r--r--" and decimal values are invalid.
+                            Omitted or "0" means the default, "0400" (read-only for the owner).
+                          maxLength: 8
+                          pattern: ^(0[oO])?0*[0-7]{1,3}$
+                          type: string
+                        path:
+                          description: |-
+                            Path is the file path where the file should be made available within the default /osie_files directory in the OSIE (Operating System Installation Environment).
+                            A leading "/" is ignored. Empty, "." and ".." segments are not allowed.
+                          maxLength: 255
+                          pattern: ^/?[^/]+(/[^/]+)*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: path must not contain '.' or '..' segments
+                            rule: '!self.split(''/'').exists(s, s == ''.'' || s ==
+                              ''..'')'
+                      required:
+                      - path
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: files paths must be unique
+                      rule: 'self.all(a, self.exists_one(b, (b.path.startsWith(''/'')
+                        ? b.path.substring(1) : b.path) == (a.path.startsWith(''/'')
+                        ? a.path.substring(1) : a.path)))'
+                    - message: a files path must not be the parent directory of another
+                      rule: 'self.all(a, !self.exists(b, (b.path.startsWith(''/'')
+                        ? b.path.substring(1) : b.path).startsWith((a.path.startsWith(''/'')
+                        ? a.path.substring(1) : a.path) + ''/'')))'
+                  initrdURL:
+                    description: |-
+                      InitrdURL, when defined, overrides the default initrd URL.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: initrdURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                  isoURL:
+                    description: |-
+                      ISOURL, when defined, overrides the default source URL where the Operating System Installation Environment (OSIE) ISO lives.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: isoURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                  kernelParams:
+                    description: |-
+                      KernelParams, when defined, are additional to the default kernel parameters passed to the kernel command line when launching the OSIE.
+                      Typically they will be in the format "key=value" and align with the Linux Kernel
+                      and OSIE documentation, but they can be any string.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  kernelURL:
+                    description: |-
+                      KernelURL, when defined, overrides the default URL to a kernel image.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: kernelURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                type: object
+              platform:
+                description: Platform describes the Hardware's CPU architecture and
+                  firmware interface.
+                properties:
+                  arch:
+                    description: |-
+                      Arch is the Hardware's CPU architecture. x86_64 and amd64 are the same architecture, as are
+                      aarch64 and arm64. Unset means x86_64.
+                    enum:
+                    - x86_64
+                    - amd64
+                    - aarch64
+                    - arm64
+                    type: string
+                  firmware:
+                    description: |-
+                      Firmware is the firmware interface the Hardware boots with.
+                      Unset means UEFI.
+                    enum:
+                    - UEFI
+                    - BIOS
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: firmware BIOS requires an x86_64 or amd64 arch
+                  rule: '!(has(self.firmware) && self.firmware == ''BIOS'' && has(self.arch)
+                    && self.arch in [''aarch64'', ''arm64''])'
               references:
                 additionalProperties:
                   description: Reference identifies an object in the same namespace
@@ -1049,6 +1107,8 @@ spec:
                       description: |-
                         Resource of the referent. Must be the pluralized kind of the referent. Must be all lowercase.
                         More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     version:
                       description: |-
@@ -1065,20 +1125,26 @@ spec:
                   References allow for linking custom resource objects of any kind to this Hardware object.
                   These are available in Workflows for templating. They are referenced by the name of the reference.
                   For example, given a reference with the name "lvm", you can access it in a Workflow with {{ .references.lvm }}.
+                  Names can contain only letters, digits and underscores, and can't start with a digit.
+                maxProperties: 64
                 type: object
+                x-kubernetes-validations:
+                - message: references names can contain only letters, digits and underscores,
+                    and can't start with a digit
+                  rule: self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]*$'))
               storageDevices:
                 description: StorageDevices is a list of storage devices that will
                   be available in the OSIE.
                 items:
-                  description: / StorageDevice describes a storage device that is
-                    be present on the Hardware.
+                  description: StorageDevice describes a storage device that is present
+                    on the Hardware.
                   properties:
                     name:
-                      description: "Name must be a valid Linux path. It should not
-                        contain partitions.\n\nGood\n\n\t/dev/sda\n\t/dev/nvme0n1\n\nBad
+                      description: "Name must be a Linux device path under /dev. It
+                        should not contain partitions.\n\nGood\n\n\t/dev/sda\n\t/dev/nvme0n1\n\nBad
                         (contains partitions)\n\n\t/dev/sda1\n\t/dev/nvme0n1p1\n\nBad
                         (invalid Linux path)\n\n\t\\dev\\sda"
-                      minLength: 1
+                      pattern: ^/dev/.+$
                       type: string
                   required:
                   - name
@@ -1087,6 +1153,28 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              vars:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Vars are custom key-value pairs for templates, which read them as
+                  {{ .hardware.spec.vars.key }}.
+                type: object
+              workflows:
+                description: Workflows is what Workflows may do with this Hardware.
+                properties:
+                  disabled:
+                    description: |-
+                      Disabled, when true, prevents every Workflow that references this Hardware from using it,
+                      including Workflow Tasks that only boot it.
+                      Unset is equivalent to false.
+                    type: boolean
+                  enrollmentEnabled:
+                    description: |-
+                      EnrollmentEnabled, when true, lets auto enrollment create Workflows for this Hardware.
+                      Unset is equivalent to false.
+                    type: boolean
+                type: object
             type: object
           status:
             description: HardwareStatus defines the observed state of Hardware.

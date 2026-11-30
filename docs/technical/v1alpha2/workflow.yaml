@@ -29,48 +29,55 @@ spec:
     - "/etc/data2:/data2:ro"
   tasks:
     - name: "move-switch-port"
-      agentID: "switch-agent-1"
+      target:
+        agentID: "switch-agent-1"
       renderPolicy: "OnCreate"
       taskRef:
         name: "move-switch-port"
       timeoutSeconds: 600
     - name: "provision"
+      target:
+        hardwareRef:
+          name: "example"
       boot:
         netbootPolicy: "EnabledDuringTask" # Unchanged, EnabledDuringTask
-        method: "Custom" # Netboot, ISO, Custom
-        # With method ISO, set iso instead of custom:
-        #iso:
+        method: "CustomBoot" # Netboot, ISOBoot, CustomBoot
+        # With method ISOBoot, isoBoot is optional; without it, the Hardware's osie.isoURL is used:
+        #isoBoot:
         #  url: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
         #  url can be templated, for example:
         #  url: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
-        custom:
+        customBoot:
           preOperations:
-            - power: "HardOff"
+            - power: "Off"
               timeoutSeconds: 30
             - virtualMedia:
-                mediaURL: "https://example.com/captain.iso"
                 kind: "CD"
+                state: "Inserted" # Inserted, Ejected
+                url: "https://example.com/captain.iso" # required when Inserted
               timeoutSeconds: 60
             - bootDevice:
                 name: "CDROM" # PXE, Disk, BIOS, CDROM, Safe, USB, USBCDROM, UEFIHTTP
-                persistent: false
-                efiBoot: true
-            #- networkBoot:
-            #    pxeBootEnabled: false
-            #    httpBootEnabled: true
-            #    httpBootURL: "https://example.com/boot/bootx64.efi"
-            #    httpBootTLSMode: "OneWay" # None, OneWay
+                override: "Once" # Once, Persistent. Unset: Once
+                mode: "UEFI" # UEFI, BIOS. Unset: the Hardware's platform.firmware
+            #- networkBootConfig: # firmware settings; they take effect at the next reset
+            #    pxe:
+            #      enabled: false
+            #    http:
+            #      enabled: true
+            #      url: "https://example.com/boot/bootx64.efi"
+            #      tlsMode: "OneWay" # None, OneWay. Not supported on every BMC.
             # Each secureBoot operation sets exactly one field.
             #- secureBoot:
-            #    enable: true
+            #    enabled: true
             #- secureBoot:
-            #    allowCustomKeys: true
+            #    policy: "Custom" # Standard, Custom
             #- secureBoot:
             #    resetKeys:
             #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
             #- secureBoot:
-            #    databaseResetKeys:
-            #      database: "db" # db, KEK, dbx
+            #    resetKeys:
+            #      database: "db" # KEK, db, dbx. Unset: every database
             #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
             #- secureBoot:
             #    certificateImport:
@@ -78,33 +85,32 @@ spec:
             #      certificatePEMConfigMapRef:
             #        name: "secure-boot-certs"
             #        key: "db.pem"
-            - power: "On" # On, HardOff, SoftOff, Status, Cycle, Reset
+            - power: "On" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
           postOperations:
-            - power: "HardOff"
+            - power: "Off"
               timeoutSeconds: 30
             - virtualMedia:
-                mediaURL: "" # empty to eject media
                 kind: "CD"
+                state: "Ejected"
             - bootDevice:
                 name: "Disk"
-                persistent: true
-                efiBoot: true
-            #- networkBoot:
-            #    pxeBootEnabled: false
-            #    httpBootEnabled: false
-            #    httpBootURL: "https://example.com/boot/bootx64.efi"
-            #    httpBootTLSMode: "None" # None, OneWay
+                override: "Persistent"
+            #- networkBootConfig:
+            #    http:
+            #      enabled: false
+            #    pxe:
+            #      enabled: true
             # Each secureBoot operation sets exactly one field.
             #- secureBoot:
-            #    enable: true
+            #    enabled: true
             #- secureBoot:
-            #    allowCustomKeys: false
+            #    policy: "Standard" # Standard, Custom
             #- secureBoot:
             #    resetKeys:
             #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
             #- secureBoot:
-            #    databaseResetKeys:
-            #      database: "dbx" # db, KEK, dbx
+            #    resetKeys:
+            #      database: "dbx" # KEK, db, dbx. Unset: every database
             #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
             #- secureBoot:
             #    certificateImport:
@@ -112,15 +118,13 @@ spec:
             #      certificatePEMConfigMapRef:
             #        name: "secure-boot-certs"
             #        key: "db.pem"
-            - power: "Cycle" # On, HardOff, SoftOff, Status, Cycle, Reset
+            - power: "PowerCycle" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
       env:
         workflowOne: "1"
       vars:
         workflowKey: "value"
       volumes:
         - "/etc/data3:/data4:ro"
-      hardwareRef:
-        name: "example"
       renderPolicy: "OnCheckIn"
       taskRef:
         name: "example"

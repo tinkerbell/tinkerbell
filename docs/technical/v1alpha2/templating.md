@@ -80,7 +80,7 @@ spec:
 
 At render time each object is evaluated against its JSON representation, so every path segment is a **key lookup using the JSON field name**, not the Go struct field name:
 
-- Paths use the lowercase/camelCase JSON names, e.g. `.hardware.spec.arch`, not `.Hardware.Spec.Arch`.
+- Paths use the lowercase/camelCase JSON names, e.g. `.hardware.spec.platform.arch`, not `.Hardware.Spec.Platform.Arch`.
 - Lookups are **case-sensitive**. `.task.spec.env.one` matches the key `one`; it will not match `One` or `ONE`.
 - Dot access only works for keys that are valid template identifiers (letters, digits, `_`, not starting with a digit). For any other key — MAC addresses, keys containing `.` or `-`, etc. — use the `index` function:
 
@@ -131,7 +131,7 @@ A `Workflow` orchestrates one or more `Tasks` and binds them to `Hardware`. The 
 | --- | --- |
 | `.workflow` | The Workflow object itself (self-reference). |
 | `.references` | User-defined references declared on the Workflow. |
-| `.hardware` | The `Hardware` object bound to a task via `spec.tasks[].hardwareRef`. |
+| `.hardware` | The `Hardware` object bound to a task via `spec.tasks[].target.hardwareRef`. |
 
 ### `.workflow`
 
@@ -152,10 +152,10 @@ References work the same way they do in v1alpha1. Entries name external objects 
 
 ### `.hardware`
 
-When a task sets `spec.tasks[].hardwareRef`, `.hardware` provides access to that entire `Hardware` object. The `Hardware` object is rendered before the `Workflow` (see [Rendering order](#rendering-order)), so its values are already fully rendered.
+When a task sets `spec.tasks[].target.hardwareRef`, `.hardware` provides access to that entire `Hardware` object. The `Hardware` object is rendered before the `Workflow` (see [Rendering order](#rendering-order)), so its values are already fully rendered.
 
 ```gotemplate
-{{ .hardware.spec.arch }}
+{{ .hardware.spec.platform.arch }}
 ```
 
 ## Task templating
@@ -171,17 +171,17 @@ A `Task` is a reusable definition of `Actions`. When a `Workflow` runs a `Task`,
 
 ### `.hardware`
 
-If the `Workflow` runs the `Task` on a Hardware (`spec.tasks[].hardwareRef`), then `.hardware` provides access to that entire `Hardware` object. A Task that runs on a Workflow-scoped Agent (`spec.tasks[].agentID`) has no `.hardware`.
+If the `Workflow` runs the `Task` on a Hardware (`spec.tasks[].target.hardwareRef`), then `.hardware` provides access to that entire `Hardware` object. A Task that runs on a Workflow-scoped Agent (`spec.tasks[].target.agentID`) has no `.hardware`.
 
 - The referenced `Hardware` object is rendered first (see [Rendering order](#rendering-order)) — any templating in the `Hardware` object is resolved **before** the `Task` is rendered. As a result, `.hardware` values seen by the Task are already fully rendered.
 - **Caveat:** references are object-local. The `Hardware` object's own references (`.hardware.spec.references`) are **not** available to the Task. A Task can only read its own `spec.references` (see [Reference scope](#reference-scope)).
 
 ```gotemplate
 # Access hardware attributes
-{{ .hardware.spec.arch }}
+{{ .hardware.spec.platform.arch }}
 
 # Conditional on a hardware attribute
-{{ eq .hardware.spec.arch "x86_64" }}
+{{ eq .hardware.spec.platform.arch "x86_64" }}
 
 # Access a map-keyed network interface field
 {{ (index .hardware.spec.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.gateway }}
@@ -251,7 +251,7 @@ Each Action has an optional `if` field that determines whether the Action runs. 
 ```yaml
 actions:
   - name: "only on x86_64"
-    if: '{{ eq .hardware.spec.arch "x86_64" }}'
+    if: '{{ eq .hardware.spec.platform.arch "x86_64" }}'
     image: "alpine"
 ```
 
@@ -306,7 +306,7 @@ To express a conditional, keep the branching **inside** a single field's value r
 ```yaml
 # Works: the conditional resolves to a string value within one field.
 env:
-  IMAGE: '{{ if regexMatch "a(arch|rm)" (lower .hardware.spec.arch) }}alpine:latest{{ else }}quay.io/tinkerbell/actions/kexec:latest{{ end }}'
+  IMAGE: '{{ if regexMatch "a(arch|rm)" (lower .hardware.spec.platform.arch) }}alpine:latest{{ else }}quay.io/tinkerbell/actions/kexec:latest{{ end }}'
 ```
 
 ```yaml

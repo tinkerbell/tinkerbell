@@ -48,19 +48,37 @@ spec:
                   Connection contains connection details that will be used for executing the Job.
                   Mutually exclusive with HardwareRef.
                 properties:
-                  credentialsRef:
+                  credentialsSecretRef:
                     description: |-
-                      CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
-                      The Secret must contain username and password keys.
+                      CredentialsSecretRef references the Secret that holds the username and password for
+                      authenticating to the BMC.
                       This is optional as it is not required when using the RPC provider.
                     properties:
                       name:
-                        description: Name of the object.
+                        description: Name of the Secret.
+                        minLength: 1
+                        type: string
+                      passwordKey:
+                        description: |-
+                          PasswordKey is the key within the Secret's data that holds the password.
+                          Unset means "password".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      usernameKey:
+                        description: |-
+                          UsernameKey is the key within the Secret's data that holds the username.
+                          Unset means "username".
+                        maxLength: 253
                         minLength: 1
                         type: string
                     required:
                     - name
                     type: object
+                    x-kubernetes-validations:
+                    - message: usernameKey and passwordKey must differ
+                      rule: '(has(self.usernameKey) ? self.usernameKey : ''username'')
+                        != (has(self.passwordKey) ? self.passwordKey : ''password'')'
                   host:
                     description: Host is the IP address or hostname of the BMC.
                     minLength: 1
@@ -92,9 +110,9 @@ spec:
                           IntelAMT provider.
                         properties:
                           hostScheme:
-                            default: http
-                            description: HostScheme determines whether to use http
-                              or https for intelAMT calls.
+                            description: |-
+                              HostScheme determines whether to use http or https for intelAMT calls.
+                              Unset means http.
                             enum:
                             - http
                             - https
@@ -155,8 +173,11 @@ spec:
                           consumerURL:
                             description: |-
                               ConsumerURL is the URL where an rpc consumer/listener is running
-                              and to which we will send and receive all notifications.
+                              and to which we will send and receive all notifications. It must be an http or https URL.
                             type: string
+                            x-kubernetes-validations:
+                            - message: consumerURL must be a valid http or https URL
+                              rule: isURL(self) && url(self).getScheme() in ['http','https']
                           experimental:
                             description: Experimental options.
                             properties:
@@ -178,24 +199,34 @@ spec:
                                   AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
                                   Unset is equivalent to false.
                                 type: boolean
-                              secrets:
+                              secretRefs:
                                 additionalProperties:
                                   items:
-                                    description: SimpleReference identifies an object
-                                      by name in the same namespace as the referring
-                                      object.
+                                    description: |-
+                                      SecretKeyReference references a specific key within a Secret in the same namespace as the
+                                      object that holds the reference.
                                     properties:
+                                      key:
+                                        description: Key within the Secret's data.
+                                        minLength: 1
+                                        type: string
                                       name:
-                                        description: Name of the object.
+                                        description: Name of the Secret.
                                         minLength: 1
                                         type: string
                                     required:
+                                    - key
                                     - name
                                     type: object
                                   type: array
-                                description: Secrets are a map of algorithms to secrets
-                                  used for signing.
+                                description: SecretRefs maps each algorithm to the
+                                  Secret keys whose values are used for signing.
+                                maxProperties: 2
                                 type: object
+                                x-kubernetes-validations:
+                                - message: secretRefs algorithms must be sha256 or
+                                    sha512
+                                  rule: self.all(k, k in ['sha256', 'sha512'])
                             type: object
                           logNotificationsDisabled:
                             description: |-
@@ -211,8 +242,13 @@ spec:
                                   use for the rpc request notification.
                                 type: string
                               httpMethod:
-                                description: HTTPMethod is the HTTP method to use
-                                  for the rpc request notification.
+                                description: |-
+                                  HTTPMethod is the HTTP method to use for the rpc request notification.
+                                  Unset means POST.
+                                enum:
+                                - POST
+                                - PUT
+                                - PATCH
                                 type: string
                               staticHeaders:
                                 additionalProperties:
@@ -304,12 +340,12 @@ spec:
                       TLS is how the BMC's TLS certificate is verified.
                       Unset means it is verified against the system's trusted CAs.
                     properties:
-                      caCertificatePEMConfigMapRef:
+                      caBundleConfigMapRef:
                         description: |-
-                          CACertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
-                          object that holds the connection, that holds the PEM-encoded CA certificates to verify the
-                          BMC's certificate against, instead of the system's trusted CAs. A CA certificate isn't
-                          secret, so it lives in a ConfigMap rather than a Secret.
+                          CABundleConfigMapRef references the key of a ConfigMap, in the namespace of the object that
+                          holds the connection, that holds the PEM-encoded CA certificates to verify the BMC's
+                          certificate against, instead of the system's trusted CAs. A CA certificate isn't secret, so
+                          it lives in a ConfigMap rather than a Secret.
                         properties:
                           key:
                             description: Key within the ConfigMap's data.
@@ -330,9 +366,9 @@ spec:
                         type: boolean
                     type: object
                     x-kubernetes-validations:
-                    - message: caCertificatePEMConfigMapRef can't be set when verificationDisabled
+                    - message: caBundleConfigMapRef can't be set when verificationDisabled
                         is true
-                      rule: '!(has(self.caCertificatePEMConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                      rule: '!(has(self.caBundleConfigMapRef) && self.?verificationDisabled.orValue(false))'
                 required:
                 - host
                 type: object
@@ -356,20 +392,20 @@ spec:
                   If a single operation fails, job execution stops and sets condition Failed.
                   Condition Completed is set only if all the operations were successful.
                 items:
-                  description: |-
-                    Operations defines the operations that can be performed against a BMC.
-                    Only a single field in the struct should be defined at any given time
-                    as only one operation can be performed at a time.
-                    For example either PowerAction or BootDevice.
+                  description: Operation is a single operation against a BMC. Exactly
+                    one of its operation fields must be set.
                   properties:
                     bootDevice:
-                      description: BootDevice is the device to set as the first boot
-                        device on the Machine.
+                      description: BootDevice sets the machine's first boot device.
                       properties:
-                        efiBoot:
-                          description: EFIBoot indicates whether the boot device should
-                            be set to efiboot mode.
-                          type: boolean
+                        mode:
+                          description: |-
+                            Mode is the firmware interface the device is booted with. Unset means the boot mode of the
+                            Hardware the operation is for, or UEFI when there is no Hardware.
+                          enum:
+                          - UEFI
+                          - BIOS
+                          type: string
                         name:
                           description: |-
                             Name is the device to set as the first boot device. To boot virtual media, use the device the
@@ -385,73 +421,77 @@ spec:
                           - USBCDROM
                           - UEFIHTTP
                           type: string
-                        persistent:
-                          description: Persistent indicates whether the boot device
-                            should be set persistently as the first boot device.
-                          type: boolean
+                        override:
+                          description: Override is how long the setting lasts. Unset
+                            means Once.
+                          enum:
+                          - Once
+                          - Persistent
+                          type: string
+                      required:
+                      - name
                       type: object
-                    networkBoot:
-                      description: |-
-                        NetworkBoot enables/disables network boot protocol capabilities (UEFI HTTP Boot,
-                        legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
-                        image from. Support for the specific BMC vendor is implemented in bmclib.
+                    networkBootConfig:
+                      description: NetworkBootConfig configures the machine's network
+                        boot protocols, PXE and UEFI HTTP Boot.
                       minProperties: 1
                       properties:
-                        httpBootEnabled:
-                          description: |-
-                            HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
-                            IPv6 both.
-                          type: boolean
-                        httpBootTLSMode:
-                          description: |-
-                            HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
-                            boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
-                            with the server authenticated by the client. Some hardware defaults to "OneWay", which
-                            rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
-                          enum:
-                          - None
-                          - OneWay
-                          type: string
-                        httpBootURL:
-                          description: |-
-                            HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
-                            Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
-                            the URL does not enable the capability, and enabling the capability does not require a URL.
-                          format: uri
-                          type: string
-                          x-kubernetes-validations:
-                          - message: httpBootURL must be an http or https URL
-                            rule: self.startsWith('http://') || self.startsWith('https://')
-                        pxeBootEnabled:
-                          description: PXEBootEnabled enables (true) or disables (false)
-                            legacy PXE boot capability.
-                          type: boolean
+                        http:
+                          description: HTTP configures UEFI HTTP Boot. Unset leaves
+                            it as it is.
+                          minProperties: 1
+                          properties:
+                            enabled:
+                              description: Enabled turns UEFI HTTP Boot, IPv4 and
+                                IPv6 both, on (true) or off (false).
+                              type: boolean
+                            tlsMode:
+                              description: |-
+                                TLSMode is the TLS authentication mode UEFI HTTP Boot uses to connect to its boot server.
+                                Some hardware defaults to OneWay, which rejects a URL that isn't HTTPS. Not every BMC
+                                supports it (Dell does); the operation fails with the provider's error if the BMC doesn't.
+                              enum:
+                              - None
+                              - OneWay
+                              type: string
+                            url:
+                              description: URL is where UEFI HTTP Boot fetches its
+                                boot image from. Setting it doesn't turn HTTP Boot
+                                on.
+                              format: uri
+                              type: string
+                              x-kubernetes-validations:
+                              - message: url must be an http or https URL
+                                rule: self.startsWith('http://') || self.startsWith('https://')
+                          type: object
+                        pxe:
+                          description: PXE configures legacy PXE boot. Unset leaves
+                            it as it is.
+                          properties:
+                            enabled:
+                              description: Enabled turns PXE boot on (true) or off
+                                (false).
+                              type: boolean
+                          required:
+                          - enabled
+                          type: object
                       type: object
                     power:
-                      description: Power represents a baseboard management power operation.
+                      description: Power changes the machine's power state.
                       enum:
                       - "On"
-                      - HardOff
-                      - SoftOff
-                      - Status
-                      - Cycle
-                      - Reset
+                      - "Off"
+                      - GracefulShutdown
+                      - ForceRestart
+                      - PowerCycle
                       type: string
                     secureBoot:
                       description: |-
-                        SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
-                        resetting its key databases, or importing a certificate into one.
+                        SecureBoot changes the machine's UEFI Secure Boot: turning it on or off, setting its key
+                        policy, resetting its keys, or importing a certificate.
                       maxProperties: 1
                       minProperties: 1
                       properties:
-                        allowCustomKeys:
-                          description: |-
-                            AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
-                            of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
-                            from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
-                            store change made through the BMC will be accepted. Not every BMC supports it; the Task
-                            fails with the provider's error if the BMC doesn't.
-                          type: boolean
                         certificateImport:
                           description: CertificateImport imports a certificate into
                             a single Secure Boot key database.
@@ -488,45 +528,38 @@ spec:
                           - certificatePEMConfigMapRef
                           - database
                           type: object
-                        databaseResetKeys:
-                          description: DatabaseResetKeys resets a single Secure Boot
-                            key database.
+                        enabled:
+                          description: Enabled turns UEFI Secure Boot on (true) or
+                            off (false).
+                          type: boolean
+                        policy:
+                          description: |-
+                            Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                            keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                            Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                            every BMC supports it; the operation fails with the provider's error if the BMC doesn't.
+                          enum:
+                          - Standard
+                          - Custom
+                          type: string
+                        resetKeys:
+                          description: ResetKeys resets or deletes Secure Boot keys,
+                            in all key databases or in one.
                           properties:
                             database:
                               description: |-
-                                Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
-                                secureBoot resetKeys operation with DeletePK to clear it.
+                                Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                included. PK is not offered; use DeletePK, without a database, to clear it.
                               enum:
-                              - db
                               - KEK
+                              - db
                               - dbx
                               type: string
                             resetType:
                               description: |-
-                                ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
-                                database to its platform default, DeleteAllKeys empties it.
-                              enum:
-                              - ResetAllKeysToDefault
-                              - DeleteAllKeys
-                              type: string
-                          required:
-                          - database
-                          - resetType
-                          type: object
-                        enable:
-                          description: Enable enables (true) or disables (false) UEFI
-                            Secure Boot.
-                          type: boolean
-                        resetKeys:
-                          description: |-
-                            ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
-                            DatabaseResetKeys which targets a single database other than PK.
-                          properties:
-                            resetType:
-                              description: |-
-                                ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
-                                database to its platform default, DeleteAllKeys empties every database including PK, and
-                                DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                                ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                on every database and DeletePK both put the firmware in Setup Mode.
                               enum:
                               - ResetAllKeysToDefault
                               - DeleteAllKeys
@@ -535,6 +568,10 @@ spec:
                           required:
                           - resetType
                           type: object
+                          x-kubernetes-validations:
+                          - message: DeletePK can't be used with a database; it applies
+                              to PK only
+                            rule: '!has(self.database) || self.resetType != ''DeletePK'''
                       type: object
                     timeoutSeconds:
                       description: |-
@@ -544,26 +581,38 @@ spec:
                       minimum: 1
                       type: integer
                     virtualMedia:
-                      description: VirtualMedia represents a baseboard management
-                        virtual media insert/eject.
+                      description: VirtualMedia sets what the machine's virtual media
+                        holds.
                       properties:
                         kind:
-                          description: Kind represents the kind of virtual media.
+                          description: Kind is the kind of virtual media.
                           type: string
-                        mediaURL:
-                          description: mediaURL represents the URL of the image to
-                            be inserted into the virtual media, or empty to eject
-                            media.
+                        state:
+                          description: State is whether the virtual media holds an
+                            image.
+                          enum:
+                          - Inserted
+                          - Ejected
+                          type: string
+                        url:
+                          description: URL is the image the virtual media holds when
+                            State is Inserted.
+                          format: uri
                           type: string
                       required:
                       - kind
+                      - state
                       type: object
+                      x-kubernetes-validations:
+                      - message: url is required when state is Inserted and not allowed
+                          when state is Ejected
+                        rule: 'self.state == ''Inserted'' ? has(self.url) : !has(self.url)'
                   type: object
                   x-kubernetes-validations:
-                  - message: exactly one of power, bootDevice, virtualMedia, networkBoot,
+                  - message: exactly one of power, bootDevice, virtualMedia, networkBootConfig,
                       or secureBoot must be specified
                     rule: '(has(self.power) ? 1 : 0) + (has(self.bootDevice) ? 1 :
-                      0) + (has(self.virtualMedia) ? 1 : 0) + (has(self.networkBoot)
+                      0) + (has(self.virtualMedia) ? 1 : 0) + (has(self.networkBootConfig)
                       ? 1 : 0) + (has(self.secureBoot) ? 1 : 0) == 1'
                 maxItems: 32
                 minItems: 1

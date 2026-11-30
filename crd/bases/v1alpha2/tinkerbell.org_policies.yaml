@@ -865,6 +865,8 @@ spec:
                                     description: |-
                                       Resource of the referent. Must be the pluralized kind of the referent. Must be all lowercase.
                                       More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                                    maxLength: 63
+                                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                     type: string
                                   version:
                                     description: |-
@@ -957,6 +959,7 @@ spec:
                                     x-kubernetes-list-type: atomic
                                 required:
                                 - name
+                                - taskRef
                                 type: object
                               maxItems: 32
                               type: array
@@ -998,16 +1001,14 @@ spec:
                           description: |-
                             Rules is a list of Quamina patterns used to match against the attributes of an Agent.
                             See https://github.com/timbray/quamina/blob/main/PATTERNS.md for more information on the required format.
+                            Field names follow Attributes, but a list in Attributes is written as an object,
+                            because a pattern field matches when any element of the list matches. For example,
+                            {"networkInterfaces": {"ports": {"mac": [{"wildcard": "*"}]}}} matches any Agent with a MAC address.
+                            Field names aren't validated; a misspelled field never matches.
                             Multiple rules in this array are combined with OR logic (any rule can match).
                             Within each rule, fields are combined with AND logic (all specified fields must match).
                             If any rule matches, the corresponding Workflow will be created.
                           items:
-                            description: |-
-                              AttributesPattern is a Quamina pattern matched against an Agent's Attributes.
-                              Field names follow Attributes, but a list in Attributes is written as an object,
-                              because a pattern field matches when any element of the list matches. For example,
-                              {"networkInterfaces": {"ports": {"mac": [{"wildcard": "*"}]}}} matches any Agent with a MAC address.
-                              Field names aren't validated; a misspelled field never matches.
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
                           type: array

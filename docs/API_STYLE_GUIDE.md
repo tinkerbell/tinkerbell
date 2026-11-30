@@ -4,7 +4,7 @@ These rules apply only to the Kubernetes API types in the `api` module, the Go t
 
 They build on the Kubernetes API conventions [1], which apply wherever this guide is silent. The rules here record only where we made a choice the conventions leave open, where we deviate from them, and conventions that are easy to miss.
 
-1. Field names are camelCase, in Go and in JSON; never snake_case
+1. Field names are PascalCase in Go and camelCase in JSON; never snake_case
    - Initialisms keep their Go spelling in JSON: `lookupID`, `isoURL`. This deviates from the conventions, which lowercase them (`lookupId`)
    - Don't abbreviate: `serialNumber`, not `serialNum`
      - `vars` is a deliberate exception. It's the common name for template variables, and templates spell it out on every use, as in `{{ .workflow.spec.vars.diskDevice }}`
@@ -20,7 +20,7 @@ They build on the Kubernetes API conventions [1], which apply wherever this guid
 7. Think twice about `bool` fields. If a third option might ever be needed, a string enum is easier to extend
 8. Name a `bool` field so that `false` is the default and the safe choice
    - Opt-in features end in `Enabled`: `enrollmentEnabled`
-   - Opt-out features end in `Disabled`: `workflowsDisabled`, or just `disabled` when the parent struct names the subject, as in `netboot.disabled`
+   - Opt-out features end in `Disabled`: `logNotificationsDisabled`, or just `disabled` when the parent struct names the subject, as in `netboot.disabled` and `workflows.disabled`
    - Use the past participle as a suffix, not an imperative verb as a prefix: `etagMatchDisabled`, not `disableEtagMatch`
    - Code that doesn't handle an unset field then still gets the default behavior instead of the opposite
 9. Optional `bool` fields are `*bool` with `omitempty`

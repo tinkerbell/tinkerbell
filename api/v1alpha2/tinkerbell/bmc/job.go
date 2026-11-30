@@ -64,7 +64,7 @@ type JobSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:UniqueItems=false
-	Operations []Operations `json:"operations"`
+	Operations []Operation `json:"operations"`
 }
 
 // JobStatus defines the observed state of Job.

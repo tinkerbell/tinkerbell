@@ -90,6 +90,10 @@ type DenyRules []AccessRule
 type WorkflowRule struct {
 	// Rules is a list of Quamina patterns used to match against the attributes of an Agent.
 	// See https://github.com/timbray/quamina/blob/main/PATTERNS.md for more information on the required format.
+	// Field names follow Attributes, but a list in Attributes is written as an object,
+	// because a pattern field matches when any element of the list matches. For example,
+	// {"networkInterfaces": {"ports": {"mac": [{"wildcard": "*"}]}}} matches any Agent with a MAC address.
+	// Field names aren't validated; a misspelled field never matches.
 	// Multiple rules in this array are combined with OR logic (any rule can match).
 	// Within each rule, fields are combined with AND logic (all specified fields must match).
 	// If any rule matches, the corresponding Workflow will be created.
@@ -110,6 +114,16 @@ type WorkflowRule struct {
 // +kubebuilder:validation:Type=object
 // +kubebuilder:pruning:PreserveUnknownFields
 type AttributesPattern apiextensionsv1.JSON
+
+// MarshalJSON returns the JSON that p holds.
+func (p AttributesPattern) MarshalJSON() ([]byte, error) {
+	return apiextensionsv1.JSON(p).MarshalJSON()
+}
+
+// UnmarshalJSON sets p to hold data.
+func (p *AttributesPattern) UnmarshalJSON(data []byte) error {
+	return (*apiextensionsv1.JSON)(p).UnmarshalJSON(data)
+}
 
 // WorkflowConfig defines the Workflow to be created, in the Policy's namespace, when a rule matches.
 type WorkflowConfig struct {
@@ -177,7 +191,8 @@ type WorkflowTaskConfig struct {
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// TaskRef is the Task to run.
-	TaskRef SimpleReference `json:"taskRef,omitempty"`
+	// +required
+	TaskRef SimpleReference `json:"taskRef"`
 }
 
 // AccessRule represents a Quamina pattern for matching reference access events.
@@ -247,6 +262,16 @@ type ReferencePattern struct {
 // +kubebuilder:pruning:PreserveUnknownFields
 // +kubebuilder:validation:XPreserveUnknownFields
 type PatternValue apiextensionsv1.JSON
+
+// MarshalJSON returns the JSON that v holds.
+func (v PatternValue) MarshalJSON() ([]byte, error) {
+	return apiextensionsv1.JSON(v).MarshalJSON()
+}
+
+// UnmarshalJSON sets v to hold data.
+func (v *PatternValue) UnmarshalJSON(data []byte) error {
+	return (*apiextensionsv1.JSON)(v).UnmarshalJSON(data)
+}
 
 // FieldPattern represents all possible pattern values for a single field.
 // Multiple values in the array are combined with OR logic (any value can match).
