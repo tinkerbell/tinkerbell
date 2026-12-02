@@ -21,12 +21,7 @@ spec:
     singular: hardware
   scope: Namespaced
   versions:
-  - additionalPrinterColumns:
-    - jsonPath: .metadata.annotations['tinkerbell.org/disabled']
-      name: Disabled
-      priority: 1
-      type: string
-    name: v1alpha2
+  - name: v1alpha2
     schema:
       openAPIV3Schema:
         description: Hardware is the Schema for the Hardware API.
@@ -51,263 +46,417 @@ spec:
           spec:
             description: HardwareSpec defines the desired state of Hardware.
             properties:
-              agentID:
-                description: |-
-                  AgentID is the unique identifier an Agent uses that is associated with this Hardware.
-                  This is used to identify Hardware during the discovery and enrollment process.
-                  It is typically the MAC address of the primary network interface.
-                type: string
-              arch:
-                description: |-
-                  Arch represents the Hardware's architecture type.
-                  For example: x86_64, amd64, aarch64, arm64, etc.
-                type: string
-              auto:
-                description: Auto is the configuration for the automatic capabilities.
+              agent:
+                description: Agent is the identity of the Agent that runs on the Hardware.
                 properties:
-                  enrollmentEnabled:
-                    default: false
+                  authentication:
+                    description: Authentication is how the Agent proves its identity.
+                    properties:
+                      tpm:
+                        description: TPM authenticates the Agent by its TPM's endorsement
+                          key.
+                        properties:
+                          ekPublicKeyHash:
+                            description: |-
+                              EKPublicKeyHash is the SHA-256 hash of the TPM's endorsement key public key, as 64
+                              lowercase hex characters.
+                            pattern: ^[0-9a-f]{64}$
+                            type: string
+                        type: object
+                      wireguard:
+                        description: Wireguard authenticates the Agent by its WireGuard
+                          key.
+                        properties:
+                          publicKey:
+                            description: PublicKey is the Agent's WireGuard public
+                              key, base64 encoded.
+                            pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$
+                            type: string
+                        type: object
+                    type: object
+                  id:
                     description: |-
-                      EnrollmentEnabled enables automatic enrollment of the Hardware.
-                      When set to true, auto enrollment will create Workflows for this Hardware.
-                    type: boolean
+                      ID is the unique identifier an Agent uses that is associated with this Hardware.
+                      This is used to identify Hardware during the discovery and enrollment process.
+                      It is typically the MAC address of the primary network interface.
+                    type: string
                 type: object
               bmc:
-                description: BMC contains connection and configuration data for the
-                  BMC (Baseboard Management Controller) of this Hardware.
+                description: |-
+                  BMC is how to connect to the Hardware's BMC (Baseboard Management Controller) and how the BMC
+                  behaves.
                 properties:
-                  bootMode:
-                    default: UEFI
+                  credentialsSecretRef:
                     description: |-
-                      BootMode specifies the firmware boot mode of the Hardware.
-                      One of UEFI or BIOS.
-                    enum:
-                    - UEFI
-                    - BIOS
-                    type: string
-                  connection:
-                    description: Connection contains connection data for a Baseboard
-                      Management Controller.
+                      CredentialsSecretRef references the Secret that holds the username and password for
+                      authenticating to the BMC.
+                      This is optional as it is not required when using the RPC provider.
                     properties:
-                      credentialsRef:
-                        description: |-
-                          CredentialsRef is the Secret object that contains credentials for authenticating to the BMC.
-                          The Secret must contain username and password keys.
-                          This is optional as it is not required when using the RPC provider.
-                        properties:
-                          name:
-                            description: Name of the object.
-                            type: string
-                          namespace:
-                            description: Namespace in which the object resides.
-                            type: string
-                        required:
-                        - name
-                        - namespace
-                        type: object
-                        x-kubernetes-validations:
-                        - message: name and namespace must both be non-empty or both
-                            be empty
-                          rule: (self.name != "") == (self.namespace != "")
-                      host:
-                        description: Host is the IP address or hostname of the BMC.
+                      name:
+                        description: Name of the Secret.
                         minLength: 1
                         type: string
-                      insecureTLS:
-                        description: InsecureTLS indicates whether to skip TLS certificate
-                          verification when connecting to the BMC.
-                        type: boolean
-                      providerOptions:
-                        description: ProviderOptions contains provider specific options.
-                        properties:
-                          intelAMT:
-                            description: IntelAMT contains the options to customize
-                              the IntelAMT provider.
-                            properties:
-                              hostScheme:
-                                default: http
-                                description: HostScheme determines whether to use
-                                  http or https for intelAMT calls.
-                                enum:
-                                - http
-                                - https
-                                type: string
-                              port:
-                                description: Port that intelAMT will use for calls.
-                                type: integer
-                            type: object
-                          ipmitool:
-                            description: IPMITOOL contains the options to customize
-                              the Ipmitool provider.
-                            properties:
-                              cipherSuite:
-                                description: CipherSuite that ipmitool will use for
-                                  calls.
-                                type: string
-                              port:
-                                description: Port that ipmitool will use for calls.
-                                type: integer
-                            type: object
-                          preferredOrder:
-                            description: |-
-                              PreferredOrder allows customizing the order that BMC providers are called.
-                              Providers added to this list will be moved to the front of the default order.
-                              Provider names are case insensitive.
-                              The default order is: ipmitool, asrockrack, gofish, intelamt, dell, supermicro, openbmc.
-                            items:
-                              description: ProviderName is the bmclib specific provider
-                                name. Names are case insensitive.
-                              pattern: (?i)^(ipmitool|asrockrack|gofish|IntelAMT|dell|supermicro|openbmc)$
-                              type: string
-                            type: array
-                          redfish:
-                            description: Redfish contains the options to customize
-                              the Redfish provider.
-                            properties:
-                              disableEtagMatch:
-                                description: |-
-                                  DisableEtagMatch stops the redfish provider from sending a resource's ETag in an If-Match header
-                                  on PATCH and POST requests. Some BMC implementations reject a request whose If-Match doesn't
-                                  match the ETag they expect, with 412 Precondition Failed, even when the ETag came from a read just before.
-                                type: boolean
-                              port:
-                                description: Port that redfish will use for calls.
-                                type: integer
-                              systemName:
-                                description: |-
-                                  SystemName is the name of the system to use for redfish calls.
-                                  With redfish implementations that manage multiple systems via a single endpoint, this allows for specifying the system to manage.
-                                type: string
-                              useBasicAuth:
-                                description: UseBasicAuth for redfish calls. The default
-                                  is false which means token based auth is used.
-                                type: boolean
-                            type: object
-                          rpc:
-                            description: RPC contains the options to customize the
-                              RPC provider.
-                            properties:
-                              consumerURL:
-                                description: |-
-                                  ConsumerURL is the URL where an rpc consumer/listener is running
-                                  and to which we will send and receive all notifications.
-                                type: string
-                              experimental:
-                                description: Experimental options.
-                                properties:
-                                  customRequestPayload:
-                                    description: CustomRequestPayload must be in json.
-                                    type: string
-                                  dotPath:
-                                    description: 'DotPath is the path to the json
-                                      object where the bmclib RequestPayload{} struct
-                                      will be embedded. For example: object.data.body'
-                                    type: string
-                                type: object
-                              hmac:
-                                description: HMAC is the options used to create a
-                                  HMAC signature.
-                                properties:
-                                  prefixSigDisabled:
-                                    description: 'PrefixSigDisabled determines whether
-                                      the algorithm will be prefixed to the signature.
-                                      Example: sha256=abc123'
-                                    type: boolean
-                                  secrets:
-                                    additionalProperties:
-                                      items:
-                                        description: SimpleReference is used to reference
-                                          an object.
-                                        properties:
-                                          name:
-                                            description: Name of the object.
-                                            type: string
-                                          namespace:
-                                            description: Namespace in which the object
-                                              resides.
-                                            type: string
-                                        required:
-                                        - name
-                                        - namespace
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: name and namespace must both be
-                                            non-empty or both be empty
-                                          rule: (self.name != "") == (self.namespace
-                                            != "")
-                                      type: array
-                                    description: Secrets are a map of algorithms to
-                                      secrets used for signing.
-                                    type: object
-                                type: object
-                              logNotificationsDisabled:
-                                description: LogNotificationsDisabled determines whether
-                                  responses from rpc consumer/listeners will be logged
-                                  or not.
-                                type: boolean
-                              request:
-                                description: Request is the options used to create
-                                  the rpc HTTP request.
-                                properties:
-                                  httpContentType:
-                                    description: HTTPContentType is the content type
-                                      to use for the rpc request notification.
-                                    type: string
-                                  httpMethod:
-                                    description: HTTPMethod is the HTTP method to
-                                      use for the rpc request notification.
-                                    type: string
-                                  staticHeaders:
-                                    additionalProperties:
-                                      items:
-                                        type: string
-                                      type: array
-                                    description: StaticHeaders are predefined headers
-                                      that will be added to every request.
-                                    type: object
-                                  timestampFormat:
-                                    description: TimestampFormat is the time format
-                                      for the timestamp header.
-                                    type: string
-                                  timestampHeader:
-                                    description: 'TimestampHeader is the header name
-                                      that should contain the timestamp. Example:
-                                      X-BMCLIB-Timestamp'
-                                    type: string
-                                type: object
-                              signature:
-                                description: Signature is the options used for adding
-                                  an HMAC signature to an HTTP request.
-                                properties:
-                                  appendAlgoToHeaderDisabled:
-                                    description: |-
-                                      AppendAlgoToHeaderDisabled decides whether to append the algorithm to the signature header or not.
-                                      Example: X-BMCLIB-Signature becomes X-BMCLIB-Signature-256
-                                      When set to true, a header will be added for each algorithm. Example: X-BMCLIB-Signature-256 and X-BMCLIB-Signature-512
-                                    type: boolean
-                                  headerName:
-                                    description: 'HeaderName is the header name that
-                                      should contain the signature(s). Example: X-BMCLIB-Signature'
-                                    type: string
-                                  includedPayloadHeaders:
-                                    description: |-
-                                      IncludedPayloadHeaders are headers whose values will be included in the signature payload. Example: X-BMCLIB-My-Custom-Header
-                                      All headers will be deduplicated.
-                                    items:
-                                      type: string
-                                    type: array
-                                type: object
-                            required:
-                            - consumerURL
-                            type: object
-                        type: object
+                      passwordKey:
+                        description: |-
+                          PasswordKey is the key within the Secret's data that holds the password.
+                          Unset means "password".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      usernameKey:
+                        description: |-
+                          UsernameKey is the key within the Secret's data that holds the username.
+                          Unset means "username".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
                     required:
-                    - host
+                    - name
                     type: object
+                    x-kubernetes-validations:
+                    - message: usernameKey and passwordKey must differ
+                      rule: '(has(self.usernameKey) ? self.usernameKey : ''username'')
+                        != (has(self.passwordKey) ? self.passwordKey : ''password'')'
+                  host:
+                    description: Host is the IP address or hostname of the BMC.
+                    minLength: 1
+                    type: string
+                  jobs:
+                    description: Jobs contains configuration for job execution on
+                      the BMC.
+                    properties:
+                      disabled:
+                        description: |-
+                          Disabled indicates whether Job.bmc execution on the BMC is disabled.
+                          Unset is equivalent to false.
+                        type: boolean
+                    type: object
+                  providerOptions:
+                    description: |-
+                      ProviderOptions contains provider specific options. Options for a provider configure it only;
+                      ProviderSelection decides whether it is tried.
+                    properties:
+                      homeAssistant:
+                        description: HomeAssistant contains the options to customize
+                          the HomeAssistant provider.
+                        properties:
+                          powerOperationDelaySeconds:
+                            description: PowerOperationDelaySeconds is the number
+                              of seconds to wait after a power operation before proceeding
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          switchEntityID:
+                            description: SwitchEntityID is the entity ID of the Home
+                              Assistant switch entity to control power state
+                            type: string
+                        required:
+                        - switchEntityID
+                        type: object
+                      intelAMT:
+                        description: IntelAMT contains the options to customize the
+                          IntelAMT provider.
+                        properties:
+                          hostScheme:
+                            description: |-
+                              HostScheme determines whether to use http or https for intelAMT calls.
+                              Unset means http.
+                            enum:
+                            - http
+                            - https
+                            type: string
+                          port:
+                            description: Port that intelAMT will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      ipmiTool:
+                        description: IPMITool contains the options to customize the
+                          IPMITool provider.
+                        properties:
+                          cipherSuite:
+                            description: CipherSuite that ipmitool will use for calls.
+                            type: string
+                          port:
+                            description: Port that ipmitool will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      redfish:
+                        description: Redfish contains the options to customize the
+                          Redfish provider.
+                        properties:
+                          etagMatchDisabled:
+                            description: |-
+                              EtagMatchDisabled stops the redfish provider from sending a resource's ETag in an If-Match header
+                              on PATCH and POST requests. Some BMC implementations reject a request whose If-Match doesn't
+                              match the ETag they expect, with 412 Precondition Failed, even when the ETag came from a read just before.
+                              Unset is equivalent to false.
+                            type: boolean
+                          port:
+                            description: Port that redfish will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                          systemName:
+                            description: |-
+                              SystemName is the name of the system to use for redfish calls.
+                              With redfish implementations that manage multiple systems via a single endpoint, this allows for specifying the system to manage.
+                            type: string
+                          useBasicAuth:
+                            description: |-
+                              UseBasicAuth for redfish calls. The default is false which means token based auth is used.
+                              Unset is equivalent to false.
+                            type: boolean
+                        type: object
+                      rpc:
+                        description: RPC contains the options to customize the RPC
+                          provider.
+                        properties:
+                          consumerURL:
+                            description: |-
+                              ConsumerURL is the URL where an rpc consumer/listener is running
+                              and to which we will send and receive all notifications. It must be an http or https URL.
+                            type: string
+                            x-kubernetes-validations:
+                            - message: consumerURL must be a valid http or https URL
+                              rule: isURL(self) && url(self).getScheme() in ['http','https']
+                          experimental:
+                            description: Experimental options.
+                            properties:
+                              customRequestPayload:
+                                description: CustomRequestPayload must be in json.
+                                type: string
+                              dotPath:
+                                description: 'DotPath is the path to the json object
+                                  where the bmclib RequestPayload{} struct will be
+                                  embedded. For example: object.data.body'
+                                type: string
+                            type: object
+                          hmac:
+                            description: HMAC is the options used to create a HMAC
+                              signature.
+                            properties:
+                              algorithmPrefixDisabled:
+                                description: |-
+                                  AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
+                                  Unset is equivalent to false.
+                                type: boolean
+                              secretRefs:
+                                additionalProperties:
+                                  items:
+                                    description: |-
+                                      SecretKeyReference references a specific key within a Secret in the same namespace as the
+                                      object that holds the reference.
+                                    properties:
+                                      key:
+                                        description: Key within the Secret's data.
+                                        minLength: 1
+                                        type: string
+                                      name:
+                                        description: Name of the Secret.
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - name
+                                    type: object
+                                  type: array
+                                description: SecretRefs maps each algorithm to the
+                                  Secret keys whose values are used for signing.
+                                maxProperties: 2
+                                type: object
+                                x-kubernetes-validations:
+                                - message: secretRefs algorithms must be sha256 or
+                                    sha512
+                                  rule: self.all(k, k in ['sha256', 'sha512'])
+                            type: object
+                          logNotificationsDisabled:
+                            description: |-
+                              LogNotificationsDisabled determines whether responses from rpc consumer/listeners will be logged or not.
+                              Unset is equivalent to false.
+                            type: boolean
+                          request:
+                            description: Request is the options used to create the
+                              rpc HTTP request.
+                            properties:
+                              httpContentType:
+                                description: HTTPContentType is the content type to
+                                  use for the rpc request notification.
+                                type: string
+                              httpMethod:
+                                description: |-
+                                  HTTPMethod is the HTTP method to use for the rpc request notification.
+                                  Unset means POST.
+                                enum:
+                                - POST
+                                - PUT
+                                - PATCH
+                                type: string
+                              staticHeaders:
+                                additionalProperties:
+                                  items:
+                                    type: string
+                                  type: array
+                                description: StaticHeaders are predefined headers
+                                  that will be added to every request.
+                                type: object
+                              timestampFormat:
+                                description: TimestampFormat is the time format for
+                                  the timestamp header.
+                                type: string
+                              timestampHeader:
+                                description: 'TimestampHeader is the header name that
+                                  should contain the timestamp. Example: X-BMCLIB-Timestamp'
+                                type: string
+                            type: object
+                          signature:
+                            description: Signature is the options used for adding
+                              an HMAC signature to an HTTP request.
+                            properties:
+                              appendAlgorithmToHeaderDisabled:
+                                description: |-
+                                  AppendAlgorithmToHeaderDisabled decides whether to append the algorithm to the signature header or not.
+                                  Example: X-BMCLIB-Signature becomes X-BMCLIB-Signature-256
+                                  When set to true, a header will be added for each algorithm. Example: X-BMCLIB-Signature-256 and X-BMCLIB-Signature-512
+                                  Unset is equivalent to false.
+                                type: boolean
+                              headerName:
+                                description: 'HeaderName is the header name that should
+                                  contain the signature(s). Example: X-BMCLIB-Signature'
+                                type: string
+                              includedPayloadHeaders:
+                                description: |-
+                                  IncludedPayloadHeaders are headers whose values will be included in the signature payload. Example: X-BMCLIB-My-Custom-Header
+                                  All headers will be deduplicated.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            type: object
+                        required:
+                        - consumerURL
+                        type: object
+                    type: object
+                  providerSelection:
+                    description: |-
+                      ProviderSelection is which bmclib providers are tried, and in what order.
+                      Unset means every provider, in bmclib's default order.
+                    properties:
+                      policy:
+                        description: Policy is how Providers are used.
+                        enum:
+                        - Prefer
+                        - Only
+                        type: string
+                      providers:
+                        description: Providers are the providers to try, in order.
+                        items:
+                          description: ProviderName is the name of a bmclib provider.
+                          enum:
+                          - ASRockRack
+                          - Compal
+                          - Dell
+                          - HomeAssistant
+                          - IntelAMT
+                          - IPMI
+                          - IPMITool
+                          - Lenovo
+                          - OpenBMC
+                          - Redfish
+                          - RPC
+                          - Supermicro
+                          type: string
+                        maxItems: 12
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: providers must not repeat
+                          rule: self.all(p, self.exists_one(q, q == p))
+                    required:
+                    - policy
+                    - providers
+                    type: object
+                  serialConsole:
+                    description: SerialConsole is access to the Hardware's serial
+                      console through the BMC.
+                    properties:
+                      authorizedKeys:
+                        description: |-
+                          AuthorizedKeys are the SSH public keys allowed to connect to the serial console, in
+                          OpenSSH authorized_keys format.
+                        items:
+                          maxLength: 16384
+                          minLength: 1
+                          type: string
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - authorizedKeys
+                    type: object
+                  tls:
+                    description: |-
+                      TLS is how the BMC's TLS certificate is verified.
+                      Unset means it is verified against the system's trusted CAs.
+                    properties:
+                      caBundleConfigMapRef:
+                        description: |-
+                          CABundleConfigMapRef references the key of a ConfigMap, in the namespace of the object that
+                          holds the connection, that holds the PEM-encoded CA certificates to verify the BMC's
+                          certificate against, instead of the system's trusted CAs. A CA certificate isn't secret, so
+                          it lives in a ConfigMap rather than a Secret.
+                        properties:
+                          key:
+                            description: Key within the ConfigMap's data.
+                            minLength: 1
+                            type: string
+                          name:
+                            description: Name of the ConfigMap.
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      verificationDisabled:
+                        description: |-
+                          VerificationDisabled, when true, skips verifying the BMC's certificate.
+                          Unset is equivalent to false.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: caBundleConfigMapRef can't be set when verificationDisabled
+                        is true
+                      rule: '!(has(self.caBundleConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                  virtualMediaDevice:
+                    description: |-
+                      VirtualMediaDevice is the boot device the BMC presents virtual media as. It describes the
+                      BMC; Tinkerbell doesn't change BMC settings to match it.
+                      Unset means CDROM.
+                    enum:
+                    - CDROM
+                    - USBCDROM
+                    - USB
+                    type: string
+                required:
+                - host
                 type: object
               instance:
-                description: Instance describes data that is less permanent than any
-                  physical attributes of the Hardware.
+                description: "Instance describes data that is less permanent than
+                  any physical attributes of the Hardware.\n\nMetaData, NetworkConfig,
+                  UserData and VendorData can be Go templates\n(https://pkg.go.dev/text/template).
+                  A template reads this Hardware object as .hardware and the\nobjects
+                  in References as .references. For example:\n\n\t{{ .hardware.spec.vars.greeting
+                  }}\n\t{{ (index .hardware.spec.networkInterfaces \"52:54:00:41:05:c6\").ipam.ipv4.address
+                  }}\n\t{{ index .references.registryCert.data \"ca.crt\" }}"
                 properties:
                   lookupID:
                     description: |-
@@ -326,131 +475,33 @@ spec:
 
                       This field does not support templating. The value is stored and indexed as-is.
                     type: string
-                  metadata:
+                  metaData:
                     description: |-
-                      Metadata is data following the cloud-init NoCloud datasource for meta-data.
+                      MetaData is data following the cloud-init NoCloud datasource for meta-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#meta-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
                   networkConfig:
                     description: |-
                       NetworkConfig is config following the cloud-init NoCloud datasource for network configuration.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#network-config
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
-                  osie:
-                    description: OSIE (Operating System Installation Environment)
-                      configuration.
-                    properties:
-                      initrdURL:
-                        description: InitrdURL, when defined, overrides the default
-                          initrd URL.
-                        type: string
-                      isoURL:
-                        description: |-
-                          ISOURL, when defined, overrides is the default source URL where the Operating System Installation Environment (OSIE) ISO lives.
-                          It must be a valid URL and must have a Scheme of HTTP or HTTPS.
-                        type: string
-                        x-kubernetes-validations:
-                        - message: isoURL must be a valid http or https URL
-                          rule: self == '' || (isURL(self) && url(self).getScheme()
-                            in ['http','https'])
-                      kernelParams:
-                        description: |-
-                          KernelParams, when defined, overrides the default kernel parameters passed to the kernel command line when launching the OSIE.
-                          Typically they will be in the format "key=value" and align with the Linux Kernel
-                          and OSIE documentation, but they can be any string.
-                        items:
-                          type: string
-                        type: array
-                      kernelURL:
-                        description: KernelURL, when defined, overrides the default
-                          URL to a kernel image.
-                        type: string
-                    type: object
-                  sshKeys:
-                    description: SSHKeys are public SSH keys associated with this
-                      Hardware.
-                    items:
-                      type: string
-                    type: array
-                  userdata:
+                  userData:
                     description: |-
-                      Userdata is data following the cloud-init NoCloud datasource for user-data.
+                      UserData is data following the cloud-init NoCloud datasource for user-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#user-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
-                  vars:
-                    additionalProperties:
-                      type: string
-                    description: Vars are custom variables that can be filled with
-                      arbitrary key-value pairs.
-                    type: object
-                  vendordata:
+                  vendorData:
                     description: |-
-                      Vendordata is data following the cloud-init NoCloud datasource for vendor-data.
+                      VendorData is data following the cloud-init NoCloud datasource for vendor-data.
+                      It can be a Go template; see instance for the data a template can read.
 
                       https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html#vendor-data
-
-                      This string can be templated with values from the Hardware object by using the
-                      standard Go templating format, https://pkg.go.dev/text/template.
-                      Always start with ".hardware", then use dot notation to the desired key.
-
-                      {{ .hardware.location.to.a.key.in.the.spec }}
-
-                      For example:
-                      Reference the first ssh key in the list:
-                      {{ .hardware.instance.sshKeys[0] }}
-
-                      or
-
-                      Reference the IPv4 address of a network interface:
-                      {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}
                     type: string
                 type: object
               networkInterfaces:
@@ -464,97 +515,349 @@ spec:
                         ipv4:
                           description: IPv4 is the options for serving dhcpv4 requests.
                           properties:
+                            disabled:
+                              description: |-
+                                Disabled indicates that DHCPv4 should not be served for this interface.
+                                When true, no DHCPv4 offer or ack will be sent for this MAC address.
+                                Unset is equivalent to false.
+                              type: boolean
+                            leaseTimeSeconds:
+                              description: |-
+                                LeaseTimeSeconds is the lease time to serve. DHCP option 51.
+                                The maximum is the largest uint32, as defined by RFC 2132 § 9.2
+                                (https://www.rfc-editor.org/rfc/rfc2132.html#section-9.2).
+                                Unset means 604800 (7 days).
+                              format: int64
+                              maximum: 4294967295
+                              minimum: 0
+                              type: integer
+                          type: object
+                        ipv6:
+                          description: IPv6 is the options for serving dhcpv6 requests.
+                          properties:
+                            disabled:
+                              description: |-
+                                Disabled indicates that DHCPv6 should not be served for this interface.
+                                When true, no DHCPv6 responses will be sent for this MAC address.
+                                Unset is equivalent to false.
+                              type: boolean
+                            informationRefreshTimeSeconds:
+                              description: |-
+                                InformationRefreshTimeSeconds is the upper bound in seconds for how long a client should wait
+                                before refreshing information retrieved from DHCPv6. DHCPv6 option 32 (RFC 9915 §21.23).
+                                Included in replies to Information-Request messages. RFC 9915 sets the minimum at 600 seconds.
+                              format: int64
+                              maximum: 4294967295
+                              minimum: 600
+                              type: integer
+                            preferredLifetimeSeconds:
+                              description: |-
+                                PreferredLifetimeSeconds is the preferred lifetime in seconds for IPv6 addresses
+                                assigned via IA_NA. Included in replies to Solicit/Request messages.
+                                It must not exceed the valid lifetime. 4294967295 basically means infinity.
+                              format: int64
+                              maximum: 4294967295
+                              minimum: 0
+                              type: integer
+                            validLifetimeSeconds:
+                              description: |-
+                                ValidLifetimeSeconds is the valid lifetime in seconds for IPv6 addresses
+                                assigned via IA_NA. Included in replies to Solicit/Request messages.
+                                4294967295 basically means infinity. Unset means 604800 (7 days).
+                              format: int64
+                              maximum: 4294967295
+                              minimum: 0
+                              type: integer
+                          type: object
+                          x-kubernetes-validations:
+                          - message: preferredLifetimeSeconds must not exceed validLifetimeSeconds
+                            rule: '!has(self.preferredLifetimeSeconds) || self.preferredLifetimeSeconds
+                              <= self.?validLifetimeSeconds.orValue(604800)'
+                      type: object
+                    ipam:
+                      description: IPAM is the IP address management for this interface.
+                      properties:
+                        hostname:
+                          description: |-
+                            Hostname is served as DHCPv4 option 12 and DHCPv6 option 39. Must be a valid hostname or
+                            fully qualified domain name as defined by RFC 1123.
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$
+                          type: string
+                        ipv4:
+                          description: IPv4 is the IPv4 address and associated network
+                            info.
+                          properties:
+                            address:
+                              description: Address is the unique network address.
+                              maxLength: 45
+                              type: string
+                            classlessStaticRoutes:
+                              description: ClasslessStaticRoutes defines static routes
+                                to be sent via DHCP option 121 (RFC 3442) or for DHCPv6
+                                these will be available for statically being configured.
+                              items:
+                                description: |-
+                                  ClasslessStaticRoute represents a classless static route for DHCP option 121 (RFC 3442) (IPv4)
+                                  or a static route exposed alongside DHCPv6 configuration for client-side configuration (IPv6).
+                                  The IP family of DestinationDescriptor and Router must match the parent IPAM field
+                                  (ipv4 or ipv6) they are nested under. This is enforced by CEL validation on the IPAM struct.
+                                properties:
+                                  destinationDescriptor:
+                                    description: |-
+                                      DestinationDescriptor is the network address and prefix length in CIDR form,
+                                      e.g., "192.168.1.0/24" or "2001:db8::/64". Must be a valid IPv4 or IPv6 CIDR;
+                                      the family must match the enclosing IPAM field (ipv4 or ipv6).
+                                    maxLength: 49
+                                    type: string
+                                  router:
+                                    description: |-
+                                      Router is the IP address of the router for this route. Must be a valid IPv4 or IPv6
+                                      address; the family must match the enclosing IPAM field (ipv4 or ipv6).
+                                    maxLength: 45
+                                    type: string
+                                required:
+                                - destinationDescriptor
+                                - router
+                                type: object
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            domainSearchList:
+                              description: DomainSearchList to serve via DHCPv4 option
+                                119 (RFC 3397) and DHCPv6 option 24 (RFC 3646). They
+                                must be listed in order of priority.
+                              items:
+                                type: string
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            gateway:
+                              description: |-
+                                Gateway is the default gateway address. It is served as DHCPv4 option 3. DHCPv6 cannot serve a
+                                default gateway, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                                It must be in the subnet of Address and Prefix. An IPv6 gateway can instead be link-local.
+                              maxLength: 45
+                              type: string
+                            nameservers:
+                              description: Nameservers to serve as DHCPv4 option 6
+                                (RFC 2132) or DHCPv6 option 23 (RFC 3646).
+                              items:
+                                description: Nameserver is an IP address of the family
+                                  of the enclosing IPAM field (ipv4 or ipv6).
+                                maxLength: 45
+                                type: string
+                              maxItems: 10
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            ntpServers:
+                              description: NTPServers to serve as DHCPv4 option 42
+                                (RFC 2132 §8.3) or DHCPv6 option 56 (RFC 5908).
+                              items:
+                                description: Timeserver is an IP address of the family
+                                  of the enclosing IPAM field (ipv4 or ipv6).
+                                maxLength: 45
+                                type: string
+                              maxItems: 10
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            prefix:
+                              description: |-
+                                Prefix is the subnet prefix length, for example 24 for an IPv4 /24 or 64 for an IPv6 /64.
+                                It is required when Address is set and must be at most 32 for IPv4. DHCPv6 cannot serve a
+                                prefix length, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                              format: int32
+                              maximum: 128
+                              minimum: 1
+                              type: integer
+                          type: object
+                          x-kubernetes-validations:
+                          - message: ipv4.gateway must be in the subnet of ipv4.address
+                              and ipv4.prefix
+                            rule: '!has(self.address) || !has(self.prefix) || !has(self.gateway)
+                              || self.prefix > 32 || !isIP(self.address) || !isIP(self.gateway)
+                              || ip(self.address).family() != 4 || ip(self.gateway).family()
+                              != 4 || cidr(self.address + ''/'' + (self.prefix >=
+                              10 ? [''0'', ''1'', ''2'', ''3''][self.prefix / 10]
+                              : '''') + [''0'', ''1'', ''2'', ''3'', ''4'', ''5'',
+                              ''6'', ''7'', ''8'', ''9''][self.prefix % 10]).containsIP(self.gateway)'
+                        ipv6:
+                          description: IPv6 is the IPv6 address and associated network
+                            info.
+                          properties:
+                            address:
+                              description: Address is the unique network address.
+                              maxLength: 45
+                              type: string
+                            classlessStaticRoutes:
+                              description: ClasslessStaticRoutes defines static routes
+                                to be sent via DHCP option 121 (RFC 3442) or for DHCPv6
+                                these will be available for statically being configured.
+                              items:
+                                description: |-
+                                  ClasslessStaticRoute represents a classless static route for DHCP option 121 (RFC 3442) (IPv4)
+                                  or a static route exposed alongside DHCPv6 configuration for client-side configuration (IPv6).
+                                  The IP family of DestinationDescriptor and Router must match the parent IPAM field
+                                  (ipv4 or ipv6) they are nested under. This is enforced by CEL validation on the IPAM struct.
+                                properties:
+                                  destinationDescriptor:
+                                    description: |-
+                                      DestinationDescriptor is the network address and prefix length in CIDR form,
+                                      e.g., "192.168.1.0/24" or "2001:db8::/64". Must be a valid IPv4 or IPv6 CIDR;
+                                      the family must match the enclosing IPAM field (ipv4 or ipv6).
+                                    maxLength: 49
+                                    type: string
+                                  router:
+                                    description: |-
+                                      Router is the IP address of the router for this route. Must be a valid IPv4 or IPv6
+                                      address; the family must match the enclosing IPAM field (ipv4 or ipv6).
+                                    maxLength: 45
+                                    type: string
+                                required:
+                                - destinationDescriptor
+                                - router
+                                type: object
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            domainSearchList:
+                              description: DomainSearchList to serve via DHCPv4 option
+                                119 (RFC 3397) and DHCPv6 option 24 (RFC 3646). They
+                                must be listed in order of priority.
+                              items:
+                                type: string
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            gateway:
+                              description: |-
+                                Gateway is the default gateway address. It is served as DHCPv4 option 3. DHCPv6 cannot serve a
+                                default gateway, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                                It must be in the subnet of Address and Prefix. An IPv6 gateway can instead be link-local.
+                              maxLength: 45
+                              type: string
+                            nameservers:
+                              description: Nameservers to serve as DHCPv4 option 6
+                                (RFC 2132) or DHCPv6 option 23 (RFC 3646).
+                              items:
+                                description: Nameserver is an IP address of the family
+                                  of the enclosing IPAM field (ipv4 or ipv6).
+                                maxLength: 45
+                                type: string
+                              maxItems: 10
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            ntpServers:
+                              description: NTPServers to serve as DHCPv4 option 42
+                                (RFC 2132 §8.3) or DHCPv6 option 56 (RFC 5908).
+                              items:
+                                description: Timeserver is an IP address of the family
+                                  of the enclosing IPAM field (ipv4 or ipv6).
+                                maxLength: 45
+                                type: string
+                              maxItems: 10
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            prefix:
+                              description: |-
+                                Prefix is the subnet prefix length, for example 24 for an IPv4 /24 or 64 for an IPv6 /64.
+                                It is required when Address is set and must be at most 32 for IPv4. DHCPv6 cannot serve a
+                                prefix length, as that comes from Router Advertisements, so for IPv6 it is only available for static configuration.
+                              format: int32
+                              maximum: 128
+                              minimum: 1
+                              type: integer
+                          type: object
+                          x-kubernetes-validations:
+                          - message: ipv6.gateway must be link-local or in the subnet
+                              of ipv6.address and ipv6.prefix
+                            rule: '!has(self.address) || !has(self.prefix) || !has(self.gateway)
+                              || !isIP(self.address) || !isIP(self.gateway) || ip(self.address).family()
+                              != 6 || ip(self.gateway).family() != 6 || ip(self.gateway).isLinkLocalUnicast()
+                              || cidr(self.address + ''/'' + (self.prefix >= 100 ?
+                              ''1'' : '''') + (self.prefix >= 10 ? [''0'', ''1'',
+                              ''2'', ''3'', ''4'', ''5'', ''6'', ''7'', ''8'', ''9''][(self.prefix
+                              / 10) % 10] : '''') + [''0'', ''1'', ''2'', ''3'', ''4'',
+                              ''5'', ''6'', ''7'', ''8'', ''9''][self.prefix % 10]).containsIP(self.gateway)'
+                        vlanID:
+                          description: |-
+                            VLANID is the VLAN ID, from 1 to 4094, that this interface is on. DHCPv4 option 43 suboption 116.
+                            0 and 4095 are reserved by IEEE 802.1Q.
+                          format: int32
+                          maximum: 4094
+                          minimum: 1
+                          type: integer
+                      type: object
+                      x-kubernetes-validations:
+                      - message: ipv4.classlessStaticRoutes entries must use IPv4
+                          addresses for both destinationDescriptor and router
+                        rule: '!has(self.ipv4) || !has(self.ipv4.classlessStaticRoutes)
+                          || self.ipv4.classlessStaticRoutes.all(r, isCIDR(r.destinationDescriptor)
+                          && cidr(r.destinationDescriptor).ip().family() == 4 && isIP(r.router)
+                          && ip(r.router).family() == 4)'
+                      - message: ipv6.classlessStaticRoutes entries must use IPv6
+                          addresses for both destinationDescriptor and router
+                        rule: '!has(self.ipv6) || !has(self.ipv6.classlessStaticRoutes)
+                          || self.ipv6.classlessStaticRoutes.all(r, isCIDR(r.destinationDescriptor)
+                          && cidr(r.destinationDescriptor).ip().family() == 6 && isIP(r.router)
+                          && ip(r.router).family() == 6)'
+                      - message: ipv4.address and ipv4.gateway must be IPv4 addresses
+                        rule: '!has(self.ipv4) || ((!has(self.ipv4.address) || (isIP(self.ipv4.address)
+                          && ip(self.ipv4.address).family() == 4)) && (!has(self.ipv4.gateway)
+                          || (isIP(self.ipv4.gateway) && ip(self.ipv4.gateway).family()
+                          == 4)))'
+                      - message: ipv6.address and ipv6.gateway must be IPv6 addresses
+                        rule: '!has(self.ipv6) || ((!has(self.ipv6.address) || (isIP(self.ipv6.address)
+                          && ip(self.ipv6.address).family() == 6)) && (!has(self.ipv6.gateway)
+                          || (isIP(self.ipv6.gateway) && ip(self.ipv6.gateway).family()
+                          == 6)))'
+                      - message: ipv4.nameservers and ipv4.ntpServers must be IPv4
+                          addresses
+                        rule: '!has(self.ipv4) || ((!has(self.ipv4.nameservers) ||
+                          self.ipv4.nameservers.all(s, isIP(s) && ip(s).family() ==
+                          4)) && (!has(self.ipv4.ntpServers) || self.ipv4.ntpServers.all(s,
+                          isIP(s) && ip(s).family() == 4)))'
+                      - message: ipv6.nameservers and ipv6.ntpServers must be IPv6
+                          addresses
+                        rule: '!has(self.ipv6) || ((!has(self.ipv6.nameservers) ||
+                          self.ipv6.nameservers.all(s, isIP(s) && ip(s).family() ==
+                          6)) && (!has(self.ipv6.ntpServers) || self.ipv6.ntpServers.all(s,
+                          isIP(s) && ip(s).family() == 6)))'
+                      - message: ipv4.prefix must be at most 32
+                        rule: '!has(self.ipv4) || !has(self.ipv4.prefix) || self.ipv4.prefix
+                          <= 32'
+                      - message: ipv4.prefix is required when ipv4.address is set
+                        rule: '!has(self.ipv4) || !has(self.ipv4.address) || has(self.ipv4.prefix)'
+                      - message: ipv6.prefix is required when ipv6.address is set
+                        rule: '!has(self.ipv6) || !has(self.ipv6.address) || has(self.ipv6.prefix)'
+                    netboot:
+                      description: Netboot configuration.
+                      properties:
+                        disabled:
+                          description: |-
+                            Disabled indicates that netbooting should not be enabled for this interface.
+                            When true, no netboot options will be provided in DHCP and iPXE script requests will return 404.
+                            Unset is equivalent to false.
+                          type: boolean
+                        ipv4:
+                          description: IPv4 is the options specific for network booting
+                            via IPv4.
+                          properties:
                             bootFileName:
                               description: |-
                                 BootFileName is the boot file name. DHCP option 67.
                                 Used for explicit boot file configuration, required by some network boot clients
                                 like NVIDIA NVOS switches.
                                 If specified, TFTPServerName must also be specified.
+                              maxLength: 255
                               type: string
-                            classlessStaticRoutes:
-                              description: ClasslessStaticRoutes defines static routes
-                                to be sent via DHCP option 121 (RFC 3442).
-                              items:
-                                description: ClasslessStaticRoute represents a classless
-                                  static route for DHCP option 121 (RFC 3442).
-                                properties:
-                                  destinationDescriptor:
-                                    description: |-
-                                      DestinationDescriptor is the network address and prefix length.
-                                      The format is "network/prefixlength", e.g., "192.168.1.0/24" or "10.0.0.0/8".
-                                    pattern: ^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)/(3[0-2]|[12]?[0-9])$
-                                    type: string
-                                  router:
-                                    description: Router is the IP address of the router
-                                      for this route.
-                                    pattern: ^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$
-                                    type: string
-                                required:
-                                - destinationDescriptor
-                                - router
-                                type: object
-                              type: array
-                            disabled:
-                              description: |-
-                                Disabled indicates that DHCPv4 should not be served for this interface.
-                                When true, no DHCPv4 offer or ack will be sent for this MAC address.
-                              type: boolean
-                            domainName:
-                              description: DomainName to be written. DHCP option 15.
-                              type: string
-                            domainSearchList:
-                              description: DomainSearchList defines DNS search suffixes
-                                via DHCP option 119 (RFC 3397).
-                              items:
-                                type: string
-                              maxItems: 32
-                              type: array
-                            hostname:
-                              description: Hostname is DHCP option 12.
-                              pattern: ^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\\-]*[a-zA-Z0-9])$
-                              type: string
-                            leaseTimeSeconds:
-                              default: 86400
-                              description: |-
-                                LeaseTimeSeconds to serve. 24h default. Maximum equates to max uint32 as defined by RFC 2132
-                                § 9.2 (https://www.rfc-editor.org/rfc/rfc2132.html#section-9.2). DHCP option 51.
-                              format: int64
-                              maximum: 4294967295
-                              minimum: 0
-                              type: integer
-                            nameservers:
-                              description: Nameservers corresponding to DHCPv4 option
-                                6.
-                              items:
-                                description: Nameserver is an IPv4 address, IPv6 address,
-                                  or hostname.
-                                maxLength: 253
-                                pattern: ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])$|^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$|^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$
-                                type: string
-                              maxItems: 10
-                              type: array
-                            ntpServers:
-                              description: NTPServers corresponding to DHCPv4 option
-                                42 (RFC 2132 §8.3).
-                              items:
-                                description: Timeserver is an IPv4 address, IPv6 address,
-                                  or hostname.
-                                maxLength: 253
-                                pattern: ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])$|^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$|^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$
-                                type: string
-                              maxItems: 10
-                              type: array
                             tftpServerName:
                               description: |-
                                 TFTPServerName is the TFTP server name or IP address. DHCP option 66.
                                 Used for explicit TFTP server configuration, required by some network boot clients
                                 like NVIDIA NVOS switches.
                                 If specified, BootFileName must also be specified.
-                              type: string
-                            vlanID:
-                              description: VLANID is a VLAN ID between 0 and 4096.
-                                DHCP option 43 suboption 116.
-                              pattern: ^(([0-9][0-9]{0,2}|[1-3][0-9][0-9][0-9]|40([0-8][0-9]|9[0-6]))(,[1-9][0-9]{0,2}|[1-3][0-9][0-9][0-9]|40([0-8][0-9]|9[0-6]))*)$
+                              maxLength: 255
                               type: string
                           type: object
                           x-kubernetes-validations:
@@ -564,7 +867,8 @@ spec:
                               != "") == (has(self.bootFileName) && self.bootFileName
                               != "")
                         ipv6:
-                          description: IPv6 is the options for serving dhcpv6 requests.
+                          description: IPv6 is the options specific for network booting
+                            via IPv6.
                           properties:
                             bootFileParams:
                               description: BootFileParams are parameters for the boot
@@ -572,117 +876,21 @@ spec:
                               items:
                                 type: string
                               type: array
+                              x-kubernetes-list-type: atomic
                             bootFileURL:
                               description: |-
                                 BootFileURL is the URL for the boot file. DHCPv6 option 59 (RFC 5970).
+                                It must be a tftp, http or https URL, and an IPv6 literal host must be in brackets.
                                 For example, "tftp://[2001:db8::1]/bootx64.efi".
+                              maxLength: 2048
+                              pattern: ^[a-zA-Z][a-zA-Z0-9+.-]*://(\[[0-9a-fA-F:.]+\]|[^/:\[\]]+)(:[0-9]+)?([/?#].*)?$
                               type: string
-                            disabled:
-                              description: |-
-                                Disabled indicates that DHCPv6 should not be served for this interface.
-                                When true, no DHCPv6 responses will be sent for this MAC address.
-                              type: boolean
-                            domainSearchList:
-                              description: DomainSearchList to serve via DHCPv6 option
-                                24 (RFC 3646).
-                              items:
-                                type: string
-                              maxItems: 32
-                              type: array
-                            informationRefreshTime:
-                              description: |-
-                                InformationRefreshTime is the upper bound in seconds for how long a client should wait
-                                before refreshing information retrieved from DHCPv6. DHCPv6 option 32 (RFC 8415 §21.23).
-                                Included in replies to Information-Request messages.
-                              format: int64
-                              minimum: 0
-                              type: integer
-                            nameservers:
-                              description: Nameservers to serve via DHCPv6 option
-                                23 (RFC 3646). Must be valid IPv6 addresses.
-                              items:
-                                description: Nameserver is an IPv4 address, IPv6 address,
-                                  or hostname.
-                                maxLength: 253
-                                pattern: ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])$|^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$|^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$
-                                type: string
-                              maxItems: 10
-                              type: array
-                            ntpServers:
-                              description: NTPServers to serve via DHCPv6 option 56
-                                (RFC 5908). Must be valid IPv6 addresses.
-                              items:
-                                description: Timeserver is an IPv4 address, IPv6 address,
-                                  or hostname.
-                                maxLength: 253
-                                pattern: ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])$|^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$|^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$
-                                type: string
-                              maxItems: 10
-                              type: array
-                            preferredLifetime:
-                              description: |-
-                                PreferredLifetime is the preferred lifetime in seconds for IPv6 addresses
-                                assigned via IA_NA. Included in replies to Solicit/Request messages.
-                              format: int64
-                              minimum: 0
-                              type: integer
-                            validLifetime:
-                              description: |-
-                                ValidLifetime is the valid lifetime in seconds for IPv6 addresses
-                                assigned via IA_NA. Included in replies to Solicit/Request messages.
-                              format: int64
-                              minimum: 0
-                              type: integer
+                              x-kubernetes-validations:
+                              - message: bootFileURL must be a tftp, http or https
+                                  URL
+                                rule: size(self) == 0 || (isURL(self) && url(self).getScheme()
+                                  in ["tftp", "http", "https"])
                           type: object
-                      type: object
-                    ipam:
-                      description: IPAM is the IP address management for this interface.
-                      properties:
-                        ipv4:
-                          description: IPv4 is the IPv4 address and associated network
-                            info.
-                          properties:
-                            address:
-                              description: Address is the unique network address.
-                              maxLength: 45
-                              type: string
-                            gateway:
-                              description: Gateway is the default gateway address
-                                to serve.
-                              maxLength: 45
-                              type: string
-                            prefix:
-                              description: Prefix is the subnet length.
-                              maxLength: 3
-                              type: string
-                          type: object
-                        ipv6:
-                          description: IPv6 is the IPv6 address and associated network
-                            info.
-                          properties:
-                            address:
-                              description: Address is the unique network address.
-                              maxLength: 45
-                              type: string
-                            gateway:
-                              description: Gateway is the default gateway address
-                                to serve.
-                              maxLength: 45
-                              type: string
-                            prefix:
-                              description: Prefix is the subnet length.
-                              maxLength: 3
-                              type: string
-                          type: object
-                      type: object
-                    netboot:
-                      description: Netboot configuration.
-                      properties:
-                        disabled:
-                          description: |-
-                            Disabled indicates that netbooting should not be enabled for this interface.
-                            When true, no netboot options will be provided in DHCP and iPXE script requests will return 404.
-                          type: boolean
                         ipxe:
                           description: IPXE configuration.
                           properties:
@@ -707,8 +915,13 @@ spec:
                             url:
                               description: |-
                                 URL, when defined, overrides the Tinkerbell iPXE script and uses iPXE's chainloading capabilities
-                                to download and run the script at the defined URL.
+                                to download and run the script at the defined URL. It must be a tftp, http or https URL.
+                              maxLength: 2048
                               type: string
+                              x-kubernetes-validations:
+                              - message: url must be a valid tftp, http or https URL
+                                rule: self == '' || (isURL(self) && url(self).getScheme()
+                                  in ['tftp','http','https'])
                           type: object
                           x-kubernetes-validations:
                           - message: script and url are mutually exclusive
@@ -739,32 +952,150 @@ spec:
                                 This is an internal URI rewrite. The Raspberry Pi will always request files from the TFTPPrefix.
                                 This field defines a common backend location for the generic firmware files, which will be used for all other files and binaries.
                                 A Raspberry Pi will still request all files from the TFTPPrefix, but Tinkerbell will serve files from FirmwarePath when the request path starts with the Pi's serial number.
-                                For example, if FirmwarePath is set to "captainos/rpi-firmware", then a request for "<PiSerialNum>/start4.elf" will be served from "rpi-firmware/start4.elf" in Tinkerbell's filesystem.
+                                For example, if FirmwarePath is set to "captainos/rpi-firmware", then a request for "<PiSerialNum>/start4.elf" will be served from "captainos/rpi-firmware/start4.elf" in Tinkerbell's filesystem.
                                 There are 3 main purposes for this:
                                 1. avoid having to duplicate firmware files for each Raspberry Pi.
                                 2. allow each Hardware object to specify a different set of firmware files if needed.
                                 3. decouple generic firmware files from the, optionally defined, hardware specific config.txt and cmdline.txt files.
                               type: string
-                            serialNum:
+                            serialNumber:
                               description: |-
-                                SerialNum is the Raspberry Pi's serial number.
-                                This can be the full serial number or just the last 8 characters.
-                                To use any of the fields in the RPI struct, SerialNum must be specified to allow Tinkerbell to associate this configuration with the correct Raspberry Pi.
+                                SerialNumber is the Raspberry Pi's serial number, in lowercase hex.
+                                This can be the full 16 character serial number or just the last 8 characters.
+                                To use any of the fields in the RPI struct, SerialNumber must be specified to allow Tinkerbell to associate this configuration with the correct Raspberry Pi.
+                              pattern: ^([0-9a-f]{8}|[0-9a-f]{16})$
                               type: string
                           required:
-                          - serialNum
+                          - serialNumber
                           type: object
                       type: object
                   type: object
                 description: NetworkInterfaces defines the desired DHCP and netboot
                   configuration for a network interface.
+                maxProperties: 64
                 type: object
+              osie:
+                description: OSIE (Operating System Installation Environment) configuration.
+                properties:
+                  files:
+                    description: Files, when defined, is the set of additional files
+                      to be made available to the OSIE (Operating System Installation
+                      Environment).
+                    items:
+                      description: |-
+                        OSIEFile represents a file to be made available to the OSIE (Operating System Installation Environment).
+                        All files are relative to the default /osie_files directory in the OSIE (Operating System Installation Environment).
+                      properties:
+                        contents:
+                          description: Contents is the contents of the file.
+                          type: string
+                        mode:
+                          description: |-
+                            Mode is the file's permission bits as an octal string, e.g. "0644", "644" or "0o644".
+                            Only permission bits are allowed (max "0777"); setuid, setgid and sticky bits are rejected.
+                            Symbolic forms like "rw-r--r--" and decimal values are invalid.
+                            Omitted or "0" means the default, "0400" (read-only for the owner).
+                          maxLength: 8
+                          pattern: ^(0[oO])?0*[0-7]{1,3}$
+                          type: string
+                        path:
+                          description: |-
+                            Path is the file path where the file should be made available within the default /osie_files directory in the OSIE (Operating System Installation Environment).
+                            A leading "/" is ignored. Empty, "." and ".." segments are not allowed.
+                          maxLength: 255
+                          pattern: ^/?[^/]+(/[^/]+)*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: path must not contain '.' or '..' segments
+                            rule: '!self.split(''/'').exists(s, s == ''.'' || s ==
+                              ''..'')'
+                      required:
+                      - path
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: files paths must be unique
+                      rule: 'self.all(a, self.exists_one(b, (b.path.startsWith(''/'')
+                        ? b.path.substring(1) : b.path) == (a.path.startsWith(''/'')
+                        ? a.path.substring(1) : a.path)))'
+                    - message: a files path must not be the parent directory of another
+                      rule: 'self.all(a, !self.exists(b, (b.path.startsWith(''/'')
+                        ? b.path.substring(1) : b.path).startsWith((a.path.startsWith(''/'')
+                        ? a.path.substring(1) : a.path) + ''/'')))'
+                  initrdURL:
+                    description: |-
+                      InitrdURL, when defined, overrides the default initrd URL.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: initrdURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                  isoURL:
+                    description: |-
+                      ISOURL, when defined, overrides the default source URL where the Operating System Installation Environment (OSIE) ISO lives.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: isoURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                  kernelParams:
+                    description: |-
+                      KernelParams, when defined, are additional to the default kernel parameters passed to the kernel command line when launching the OSIE.
+                      Typically they will be in the format "key=value" and align with the Linux Kernel
+                      and OSIE documentation, but they can be any string.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  kernelURL:
+                    description: |-
+                      KernelURL, when defined, overrides the default URL to a kernel image.
+                      It must be a valid URL and must have a Scheme of HTTP or HTTPS.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: kernelURL must be a valid http or https URL
+                      rule: self == '' || (isURL(self) && url(self).getScheme() in
+                        ['http','https'])
+                type: object
+              platform:
+                description: Platform describes the Hardware's CPU architecture and
+                  firmware interface.
+                properties:
+                  arch:
+                    description: |-
+                      Arch is the Hardware's CPU architecture. x86_64 and amd64 are the same architecture, as are
+                      aarch64 and arm64. Unset means x86_64.
+                    enum:
+                    - x86_64
+                    - amd64
+                    - aarch64
+                    - arm64
+                    type: string
+                  firmware:
+                    description: |-
+                      Firmware is the firmware interface the Hardware boots with.
+                      Unset means UEFI.
+                    enum:
+                    - UEFI
+                    - BIOS
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: firmware BIOS requires an x86_64 or amd64 arch
+                  rule: '!(has(self.firmware) && self.firmware == ''BIOS'' && has(self.arch)
+                    && self.arch in [''aarch64'', ''arm64''])'
               references:
                 additionalProperties:
+                  description: Reference identifies an object in the same namespace
+                    as the referring object.
                   properties:
                     group:
                       description: |-
-                        Group of the referent.
+                        Group of the referent. Empty means the core API group.
                         More info: https://kubernetes.io/docs/reference/using-api/#api-groups
                       type: string
                     name:
@@ -772,78 +1103,1534 @@ spec:
                         Name of the referent.
                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                       type: string
-                    namespace:
-                      description: |-
-                        Namespace of the referent.
-                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
-                      type: string
                     resource:
                       description: |-
                         Resource of the referent. Must be the pluralized kind of the referent. Must be all lowercase.
                         More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     version:
                       description: |-
-                        API version of the referent.
+                        API version of the referent. Templates depend on the referent's schema, so the version is
+                        pinned rather than resolved to the cluster's preferred version.
                         More info: https://kubernetes.io/docs/reference/using-api/#api-versioning
                       type: string
+                  required:
+                  - name
+                  - resource
+                  - version
                   type: object
                 description: |-
                   References allow for linking custom resource objects of any kind to this Hardware object.
                   These are available in Workflows for templating. They are referenced by the name of the reference.
                   For example, given a reference with the name "lvm", you can access it in a Workflow with {{ .references.lvm }}.
+                  Names can contain only letters, digits and underscores, and can't start with a digit.
+                maxProperties: 64
                 type: object
+                x-kubernetes-validations:
+                - message: references names can contain only letters, digits and underscores,
+                    and can't start with a digit
+                  rule: self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]*$'))
               storageDevices:
                 description: StorageDevices is a list of storage devices that will
                   be available in the OSIE.
                 items:
-                  description: / StorageDevice describes a storage device that is
-                    be present on the Hardware.
+                  description: StorageDevice describes a storage device that is present
+                    on the Hardware.
                   properties:
                     name:
-                      description: "Name must be a valid Linux path. It should not
-                        contain partitions.\n\nGood\n\n\t/dev/sda\n\t/dev/nvme0n1\n\nBad
+                      description: "Name must be a Linux device path under /dev. It
+                        should not contain partitions.\n\nGood\n\n\t/dev/sda\n\t/dev/nvme0n1\n\nBad
                         (contains partitions)\n\n\t/dev/sda1\n\t/dev/nvme0n1p1\n\nBad
                         (invalid Linux path)\n\n\t\\dev\\sda"
+                      pattern: ^/dev/.+$
                       type: string
+                  required:
+                  - name
                   type: object
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              vars:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Vars are custom key-value pairs for templates, which read them as
+                  {{ .hardware.spec.vars.key }}.
+                type: object
+              workflows:
+                description: Workflows is what Workflows may do with this Hardware.
+                properties:
+                  disabled:
+                    description: |-
+                      Disabled, when true, prevents every Workflow that references this Hardware from using it,
+                      including Workflow Tasks that only boot it.
+                      Unset is equivalent to false.
+                    type: boolean
+                  enrollmentEnabled:
+                    description: |-
+                      EnrollmentEnabled, when true, lets auto enrollment create Workflows for this Hardware.
+                      Unset is equivalent to false.
+                    type: boolean
+                type: object
             type: object
           status:
             description: HardwareStatus defines the observed state of Hardware.
             properties:
+              attributes:
+                description: |-
+                  Attributes describes the hardware itself, as observed by Tinkerbell. It is
+                  split by collection path rather than merged, so each collector owns a
+                  disjoint subtree and neither can clobber the other.
+                properties:
+                  inBand:
+                    description: |-
+                      InBand holds attributes reported by the Tink Agent from within the running
+                      OS. Only available once the machine has booted and the Agent has checked
+                      in; unlike OutOfBand, it cannot see hardware the OS doesn't expose (e.g. the
+                      BMC's own firmware, PSUs) but can see hardware the BMC doesn't (e.g. the PCI
+                      bus, loaded drivers).
+                    properties:
+                      baseboard:
+                        description: Baseboard describes the mainboard/motherboard.
+                        properties:
+                          description:
+                            type: string
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      bios:
+                        description: BIOS describes the system BIOS firmware.
+                        properties:
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          releaseDate:
+                            description: |-
+                              ReleaseDate is the BIOS release date as the source reports it, format
+                              unspecified (e.g. "12/13/2021"). In-band only.
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      blockDevices:
+                        description: BlockDevices lists storage drives.
+                        items:
+                          description: BlockDevice describes a storage drive.
+                          properties:
+                            controllerType:
+                              type: string
+                            driveType:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            name:
+                              description: Name is the OS-visible device name (e.g.
+                                "nvme0n1"). In-band only.
+                              type: string
+                            path:
+                              description: |-
+                                Path is the device's position in the topology (udev ID_PATH, e.g.
+                                "pci-0000:17:00.0-nvme-1"), i.e. /dev/disk/by-path/<path>. Stable where Name
+                                is not, and identifies the slot rather than the drive: WWN and SerialNumber
+                                identify the drive, Path the port it is attached to. In-band only.
+                              type: string
+                            physicalBlockSizeBytes:
+                              format: int64
+                              type: integer
+                            serialNumber:
+                              type: string
+                            sizeBytes:
+                              format: int64
+                              type: integer
+                            smartStatus:
+                              description: |-
+                                SmartStatus is the drive's self-reported SMART health status (e.g. "ok",
+                                "predict-failure"). Out-of-band only.
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                            wwn:
+                              description: |-
+                                WWN is the World Wide Name, a standard unique storage identifier. Where both
+                                sources report a drive, this is the key they can be joined on.
+                              type: string
+                          type: object
+                        type: array
+                      bmc:
+                        description: BMC describes the BMC's own firmware and management
+                          NIC. Out-of-band only.
+                        properties:
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          nic:
+                            description: |-
+                              NIC is the BMC's own management network interface. It is distinct from
+                              Attributes.NetworkInterfaces, which lists the host's NICs.
+                            properties:
+                              firmwareVersion:
+                                type: string
+                              model:
+                                type: string
+                              name:
+                                description: Name is the OS-visible interface name
+                                  (e.g. "eno1"). In-band only.
+                                type: string
+                              ports:
+                                description: |-
+                                  Ports lists the physical ports on this adapter. The in-band collector reports
+                                  one port per interface; the out-of-band collector groups ports under the
+                                  adapter that carries them.
+                                items:
+                                  description: NetworkPort describes a single physical
+                                    port on a network adapter.
+                                  properties:
+                                    enabledCapabilities:
+                                      description: EnabledCapabilities lists enabled
+                                        offloads and features. In-band only.
+                                      items:
+                                        type: string
+                                      type: array
+                                    linkStatus:
+                                      type: string
+                                    lldpNeighbors:
+                                      description: |-
+                                        LLDPNeighbors lists every neighbor advertising to this port over LLDP; a
+                                        port can see more than one (e.g. a switch plus a hypervisor vSwitch or a
+                                        daisy-chained device). In-band only: this comes from passively listening
+                                        on the wire, not from the BMC.
+                                      items:
+                                        description: |-
+                                          LLDPNeighbor describes the switch (or other LLDP-speaking device) discovered
+                                          on the other end of a NetworkPort.
+                                        properties:
+                                          chassisID:
+                                            description: |-
+                                              ChassisID identifies the neighbor's chassis, format depending on what the
+                                              neighbor advertises (e.g. a MAC address).
+                                            type: string
+                                          portDescription:
+                                            description: |-
+                                              PortDescription is the neighbor's description of that port (e.g. an
+                                              interface alias configured on the switch).
+                                            type: string
+                                          portID:
+                                            description: |-
+                                              PortID identifies the neighbor's port that this port is connected to, as
+                                              the neighbor names it (e.g. a switch port name).
+                                            type: string
+                                          systemName:
+                                            description: SystemName is the neighbor's
+                                              advertised hostname (e.g. the switch
+                                              name).
+                                            type: string
+                                        type: object
+                                      type: array
+                                    mac:
+                                      description: |-
+                                        MAC is the port's hardware address. Where both sources report a port, this is
+                                        the key they can be joined on.
+                                      type: string
+                                    mtu:
+                                      format: int32
+                                      type: integer
+                                    portID:
+                                      description: |-
+                                        PortID identifies the port as the BMC names it (e.g. "NIC.Embedded.1").
+                                        Out-of-band only.
+                                      type: string
+                                    speedMbps:
+                                      format: int32
+                                      type: integer
+                                  type: object
+                                type: array
+                              serialNumber:
+                                type: string
+                              vendor:
+                                type: string
+                            type: object
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      chassis:
+                        description: Chassis describes the enclosure.
+                        properties:
+                          model:
+                            type: string
+                          serialNumber:
+                            type: string
+                          vendor:
+                            type: string
+                        type: object
+                      collectionMethod:
+                        description: |-
+                          CollectionMethod identifies what produced this subtree: "agent" for in-band,
+                          or the bmclib driver for out-of-band (e.g. "redfish", "dell", "supermicro",
+                          "asrockrack", "openbmc"). Consumers should use this to interpret absent
+                          fields rather than treating them as errors.
+                        type: string
+                      cpu:
+                        description: |-
+                          CPU holds aggregate CPU totals and per-socket detail. Both in-band and
+                          out-of-band report sockets; CPUSocket.Slot is a numeric processor ID
+                          in-band and a physical socket label (e.g. "CPU1") out-of-band.
+                        properties:
+                          sockets:
+                            description: Sockets lists the individual physical CPUs.
+                            items:
+                              description: |-
+                                CPUSocket describes a single physical CPU. Note: on the out-of-band Redfish
+                                collection path, SerialNumber is always empty — that is what the BMC exposes,
+                                not a mapping gap.
+                              properties:
+                                capabilities:
+                                  description: Capabilities lists CPU feature flags.
+                                    In-band only.
+                                  items:
+                                    type: string
+                                  type: array
+                                clockSpeedMHz:
+                                  format: int32
+                                  type: integer
+                                cores:
+                                  format: int32
+                                  type: integer
+                                firmwareVersion:
+                                  type: string
+                                model:
+                                  type: string
+                                serialNumber:
+                                  type: string
+                                slot:
+                                  description: Slot identifies the physical socket
+                                    (e.g. "CPU1").
+                                  type: string
+                                threads:
+                                  format: int32
+                                  type: integer
+                                vendor:
+                                  type: string
+                              type: object
+                            type: array
+                          totalCores:
+                            format: int32
+                            type: integer
+                          totalThreads:
+                            format: int32
+                            type: integer
+                        type: object
+                      gpuDevices:
+                        description: GPUDevices lists GPU and accelerator devices.
+                        items:
+                          description: GPUDevice describes a GPU or accelerator device.
+                          properties:
+                            class:
+                              description: Class is the PCI device class. In-band
+                                only.
+                              type: string
+                            description:
+                              type: string
+                            driver:
+                              description: Driver is the loaded kernel driver. In-band
+                                only.
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      lastUpdated:
+                        description: LastUpdated is the time at which this subtree
+                          was last refreshed.
+                        format: date-time
+                        type: string
+                      memory:
+                        description: |-
+                          Memory holds aggregate memory totals and per-module detail. In-band reports
+                          the totals; out-of-band reports the modules.
+                        properties:
+                          modules:
+                            description: |-
+                              Modules lists the individual memory modules. Out-of-band only: the physical
+                              DIMM topology is not visible from inside the OS.
+                            items:
+                              description: |-
+                                MemoryModule describes a single memory module. Note: on the out-of-band Redfish
+                                collection path, Model is always empty — that is what the BMC exposes.
+                              properties:
+                                firmwareVersion:
+                                  type: string
+                                formFactor:
+                                  type: string
+                                model:
+                                  type: string
+                                partNumber:
+                                  type: string
+                                serialNumber:
+                                  type: string
+                                sizeBytes:
+                                  format: int64
+                                  type: integer
+                                slot:
+                                  description: Slot identifies the physical slot (e.g.
+                                    "DIMM.A1").
+                                  type: string
+                                speedMHz:
+                                  format: int32
+                                  type: integer
+                                vendor:
+                                  type: string
+                              type: object
+                            type: array
+                          totalBytes:
+                            description: TotalBytes is the total physical memory installed.
+                            format: int64
+                            type: integer
+                          usableBytes:
+                            description: UsableBytes is the memory usable by the OS.
+                              In-band only.
+                            format: int64
+                            type: integer
+                        type: object
+                      networkInterfaces:
+                        description: |-
+                          NetworkInterfaces lists the host's network adapters. Distinct from
+                          Hardware.spec.interfaces, which is DHCP/netboot configuration rather than
+                          observed hardware.
+                        items:
+                          description: AttributeNetworkInterface describes a network
+                            adapter and its ports.
+                          properties:
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            name:
+                              description: Name is the OS-visible interface name (e.g.
+                                "eno1"). In-band only.
+                              type: string
+                            ports:
+                              description: |-
+                                Ports lists the physical ports on this adapter. The in-band collector reports
+                                one port per interface; the out-of-band collector groups ports under the
+                                adapter that carries them.
+                              items:
+                                description: NetworkPort describes a single physical
+                                  port on a network adapter.
+                                properties:
+                                  enabledCapabilities:
+                                    description: EnabledCapabilities lists enabled
+                                      offloads and features. In-band only.
+                                    items:
+                                      type: string
+                                    type: array
+                                  linkStatus:
+                                    type: string
+                                  lldpNeighbors:
+                                    description: |-
+                                      LLDPNeighbors lists every neighbor advertising to this port over LLDP; a
+                                      port can see more than one (e.g. a switch plus a hypervisor vSwitch or a
+                                      daisy-chained device). In-band only: this comes from passively listening
+                                      on the wire, not from the BMC.
+                                    items:
+                                      description: |-
+                                        LLDPNeighbor describes the switch (or other LLDP-speaking device) discovered
+                                        on the other end of a NetworkPort.
+                                      properties:
+                                        chassisID:
+                                          description: |-
+                                            ChassisID identifies the neighbor's chassis, format depending on what the
+                                            neighbor advertises (e.g. a MAC address).
+                                          type: string
+                                        portDescription:
+                                          description: |-
+                                            PortDescription is the neighbor's description of that port (e.g. an
+                                            interface alias configured on the switch).
+                                          type: string
+                                        portID:
+                                          description: |-
+                                            PortID identifies the neighbor's port that this port is connected to, as
+                                            the neighbor names it (e.g. a switch port name).
+                                          type: string
+                                        systemName:
+                                          description: SystemName is the neighbor's
+                                            advertised hostname (e.g. the switch name).
+                                          type: string
+                                      type: object
+                                    type: array
+                                  mac:
+                                    description: |-
+                                      MAC is the port's hardware address. Where both sources report a port, this is
+                                      the key they can be joined on.
+                                    type: string
+                                  mtu:
+                                    format: int32
+                                    type: integer
+                                  portID:
+                                    description: |-
+                                      PortID identifies the port as the BMC names it (e.g. "NIC.Embedded.1").
+                                      Out-of-band only.
+                                    type: string
+                                  speedMbps:
+                                    format: int32
+                                    type: integer
+                                type: object
+                              type: array
+                            serialNumber:
+                              type: string
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      pciDevices:
+                        description: |-
+                          PCIDevices lists PCI devices. In-band only: enumerating the PCI bus requires
+                          a running OS.
+                        items:
+                          description: PCIDevice describes a device on the PCI bus.
+                            In-band only.
+                          properties:
+                            class:
+                              type: string
+                            driver:
+                              type: string
+                            model:
+                              type: string
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      product:
+                        description: |-
+                          Product describes the overall system identity — the machine's own asset
+                          details, distinct from any individual component.
+                        properties:
+                          model:
+                            type: string
+                          name:
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      psus:
+                        description: PSUs lists power supply units. Out-of-band only.
+                        items:
+                          description: PSU describes a power supply unit. Out-of-band
+                            only.
+                          properties:
+                            description:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            powerCapacityWatts:
+                              format: int64
+                              type: integer
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      storageControllers:
+                        description: StorageControllers lists storage controllers.
+                          Out-of-band only.
+                        items:
+                          description: StorageController describes a storage controller.
+                            Out-of-band only.
+                          properties:
+                            description:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      tpms:
+                        description: TPMs lists trusted platform modules. Out-of-band
+                          only.
+                        items:
+                          description: AttributeTPM describes a trusted platform module.
+                            Out-of-band only.
+                          properties:
+                            firmwareVersion:
+                              type: string
+                            interfaceType:
+                              description: InterfaceType is the TPM interface (e.g.
+                                "TPM2_0").
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                    type: object
+                  outOfBand:
+                    description: |-
+                      OutOfBand holds attributes collected via the BMC (Redfish or vendor API).
+                      Available before the machine boots. IPMI-only BMCs cannot provide this data
+                      and will not populate this field.
+                    properties:
+                      baseboard:
+                        description: Baseboard describes the mainboard/motherboard.
+                        properties:
+                          description:
+                            type: string
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      bios:
+                        description: BIOS describes the system BIOS firmware.
+                        properties:
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          releaseDate:
+                            description: |-
+                              ReleaseDate is the BIOS release date as the source reports it, format
+                              unspecified (e.g. "12/13/2021"). In-band only.
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      blockDevices:
+                        description: BlockDevices lists storage drives.
+                        items:
+                          description: BlockDevice describes a storage drive.
+                          properties:
+                            controllerType:
+                              type: string
+                            driveType:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            name:
+                              description: Name is the OS-visible device name (e.g.
+                                "nvme0n1"). In-band only.
+                              type: string
+                            path:
+                              description: |-
+                                Path is the device's position in the topology (udev ID_PATH, e.g.
+                                "pci-0000:17:00.0-nvme-1"), i.e. /dev/disk/by-path/<path>. Stable where Name
+                                is not, and identifies the slot rather than the drive: WWN and SerialNumber
+                                identify the drive, Path the port it is attached to. In-band only.
+                              type: string
+                            physicalBlockSizeBytes:
+                              format: int64
+                              type: integer
+                            serialNumber:
+                              type: string
+                            sizeBytes:
+                              format: int64
+                              type: integer
+                            smartStatus:
+                              description: |-
+                                SmartStatus is the drive's self-reported SMART health status (e.g. "ok",
+                                "predict-failure"). Out-of-band only.
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                            wwn:
+                              description: |-
+                                WWN is the World Wide Name, a standard unique storage identifier. Where both
+                                sources report a drive, this is the key they can be joined on.
+                              type: string
+                          type: object
+                        type: array
+                      bmc:
+                        description: BMC describes the BMC's own firmware and management
+                          NIC. Out-of-band only.
+                        properties:
+                          firmwareVersion:
+                            type: string
+                          model:
+                            type: string
+                          nic:
+                            description: |-
+                              NIC is the BMC's own management network interface. It is distinct from
+                              Attributes.NetworkInterfaces, which lists the host's NICs.
+                            properties:
+                              firmwareVersion:
+                                type: string
+                              model:
+                                type: string
+                              name:
+                                description: Name is the OS-visible interface name
+                                  (e.g. "eno1"). In-band only.
+                                type: string
+                              ports:
+                                description: |-
+                                  Ports lists the physical ports on this adapter. The in-band collector reports
+                                  one port per interface; the out-of-band collector groups ports under the
+                                  adapter that carries them.
+                                items:
+                                  description: NetworkPort describes a single physical
+                                    port on a network adapter.
+                                  properties:
+                                    enabledCapabilities:
+                                      description: EnabledCapabilities lists enabled
+                                        offloads and features. In-band only.
+                                      items:
+                                        type: string
+                                      type: array
+                                    linkStatus:
+                                      type: string
+                                    lldpNeighbors:
+                                      description: |-
+                                        LLDPNeighbors lists every neighbor advertising to this port over LLDP; a
+                                        port can see more than one (e.g. a switch plus a hypervisor vSwitch or a
+                                        daisy-chained device). In-band only: this comes from passively listening
+                                        on the wire, not from the BMC.
+                                      items:
+                                        description: |-
+                                          LLDPNeighbor describes the switch (or other LLDP-speaking device) discovered
+                                          on the other end of a NetworkPort.
+                                        properties:
+                                          chassisID:
+                                            description: |-
+                                              ChassisID identifies the neighbor's chassis, format depending on what the
+                                              neighbor advertises (e.g. a MAC address).
+                                            type: string
+                                          portDescription:
+                                            description: |-
+                                              PortDescription is the neighbor's description of that port (e.g. an
+                                              interface alias configured on the switch).
+                                            type: string
+                                          portID:
+                                            description: |-
+                                              PortID identifies the neighbor's port that this port is connected to, as
+                                              the neighbor names it (e.g. a switch port name).
+                                            type: string
+                                          systemName:
+                                            description: SystemName is the neighbor's
+                                              advertised hostname (e.g. the switch
+                                              name).
+                                            type: string
+                                        type: object
+                                      type: array
+                                    mac:
+                                      description: |-
+                                        MAC is the port's hardware address. Where both sources report a port, this is
+                                        the key they can be joined on.
+                                      type: string
+                                    mtu:
+                                      format: int32
+                                      type: integer
+                                    portID:
+                                      description: |-
+                                        PortID identifies the port as the BMC names it (e.g. "NIC.Embedded.1").
+                                        Out-of-band only.
+                                      type: string
+                                    speedMbps:
+                                      format: int32
+                                      type: integer
+                                  type: object
+                                type: array
+                              serialNumber:
+                                type: string
+                              vendor:
+                                type: string
+                            type: object
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      chassis:
+                        description: Chassis describes the enclosure.
+                        properties:
+                          model:
+                            type: string
+                          serialNumber:
+                            type: string
+                          vendor:
+                            type: string
+                        type: object
+                      collectionMethod:
+                        description: |-
+                          CollectionMethod identifies what produced this subtree: "agent" for in-band,
+                          or the bmclib driver for out-of-band (e.g. "redfish", "dell", "supermicro",
+                          "asrockrack", "openbmc"). Consumers should use this to interpret absent
+                          fields rather than treating them as errors.
+                        type: string
+                      cpu:
+                        description: |-
+                          CPU holds aggregate CPU totals and per-socket detail. Both in-band and
+                          out-of-band report sockets; CPUSocket.Slot is a numeric processor ID
+                          in-band and a physical socket label (e.g. "CPU1") out-of-band.
+                        properties:
+                          sockets:
+                            description: Sockets lists the individual physical CPUs.
+                            items:
+                              description: |-
+                                CPUSocket describes a single physical CPU. Note: on the out-of-band Redfish
+                                collection path, SerialNumber is always empty — that is what the BMC exposes,
+                                not a mapping gap.
+                              properties:
+                                capabilities:
+                                  description: Capabilities lists CPU feature flags.
+                                    In-band only.
+                                  items:
+                                    type: string
+                                  type: array
+                                clockSpeedMHz:
+                                  format: int32
+                                  type: integer
+                                cores:
+                                  format: int32
+                                  type: integer
+                                firmwareVersion:
+                                  type: string
+                                model:
+                                  type: string
+                                serialNumber:
+                                  type: string
+                                slot:
+                                  description: Slot identifies the physical socket
+                                    (e.g. "CPU1").
+                                  type: string
+                                threads:
+                                  format: int32
+                                  type: integer
+                                vendor:
+                                  type: string
+                              type: object
+                            type: array
+                          totalCores:
+                            format: int32
+                            type: integer
+                          totalThreads:
+                            format: int32
+                            type: integer
+                        type: object
+                      gpuDevices:
+                        description: GPUDevices lists GPU and accelerator devices.
+                        items:
+                          description: GPUDevice describes a GPU or accelerator device.
+                          properties:
+                            class:
+                              description: Class is the PCI device class. In-band
+                                only.
+                              type: string
+                            description:
+                              type: string
+                            driver:
+                              description: Driver is the loaded kernel driver. In-band
+                                only.
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      lastUpdated:
+                        description: LastUpdated is the time at which this subtree
+                          was last refreshed.
+                        format: date-time
+                        type: string
+                      memory:
+                        description: |-
+                          Memory holds aggregate memory totals and per-module detail. In-band reports
+                          the totals; out-of-band reports the modules.
+                        properties:
+                          modules:
+                            description: |-
+                              Modules lists the individual memory modules. Out-of-band only: the physical
+                              DIMM topology is not visible from inside the OS.
+                            items:
+                              description: |-
+                                MemoryModule describes a single memory module. Note: on the out-of-band Redfish
+                                collection path, Model is always empty — that is what the BMC exposes.
+                              properties:
+                                firmwareVersion:
+                                  type: string
+                                formFactor:
+                                  type: string
+                                model:
+                                  type: string
+                                partNumber:
+                                  type: string
+                                serialNumber:
+                                  type: string
+                                sizeBytes:
+                                  format: int64
+                                  type: integer
+                                slot:
+                                  description: Slot identifies the physical slot (e.g.
+                                    "DIMM.A1").
+                                  type: string
+                                speedMHz:
+                                  format: int32
+                                  type: integer
+                                vendor:
+                                  type: string
+                              type: object
+                            type: array
+                          totalBytes:
+                            description: TotalBytes is the total physical memory installed.
+                            format: int64
+                            type: integer
+                          usableBytes:
+                            description: UsableBytes is the memory usable by the OS.
+                              In-band only.
+                            format: int64
+                            type: integer
+                        type: object
+                      networkInterfaces:
+                        description: |-
+                          NetworkInterfaces lists the host's network adapters. Distinct from
+                          Hardware.spec.interfaces, which is DHCP/netboot configuration rather than
+                          observed hardware.
+                        items:
+                          description: AttributeNetworkInterface describes a network
+                            adapter and its ports.
+                          properties:
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            name:
+                              description: Name is the OS-visible interface name (e.g.
+                                "eno1"). In-band only.
+                              type: string
+                            ports:
+                              description: |-
+                                Ports lists the physical ports on this adapter. The in-band collector reports
+                                one port per interface; the out-of-band collector groups ports under the
+                                adapter that carries them.
+                              items:
+                                description: NetworkPort describes a single physical
+                                  port on a network adapter.
+                                properties:
+                                  enabledCapabilities:
+                                    description: EnabledCapabilities lists enabled
+                                      offloads and features. In-band only.
+                                    items:
+                                      type: string
+                                    type: array
+                                  linkStatus:
+                                    type: string
+                                  lldpNeighbors:
+                                    description: |-
+                                      LLDPNeighbors lists every neighbor advertising to this port over LLDP; a
+                                      port can see more than one (e.g. a switch plus a hypervisor vSwitch or a
+                                      daisy-chained device). In-band only: this comes from passively listening
+                                      on the wire, not from the BMC.
+                                    items:
+                                      description: |-
+                                        LLDPNeighbor describes the switch (or other LLDP-speaking device) discovered
+                                        on the other end of a NetworkPort.
+                                      properties:
+                                        chassisID:
+                                          description: |-
+                                            ChassisID identifies the neighbor's chassis, format depending on what the
+                                            neighbor advertises (e.g. a MAC address).
+                                          type: string
+                                        portDescription:
+                                          description: |-
+                                            PortDescription is the neighbor's description of that port (e.g. an
+                                            interface alias configured on the switch).
+                                          type: string
+                                        portID:
+                                          description: |-
+                                            PortID identifies the neighbor's port that this port is connected to, as
+                                            the neighbor names it (e.g. a switch port name).
+                                          type: string
+                                        systemName:
+                                          description: SystemName is the neighbor's
+                                            advertised hostname (e.g. the switch name).
+                                          type: string
+                                      type: object
+                                    type: array
+                                  mac:
+                                    description: |-
+                                      MAC is the port's hardware address. Where both sources report a port, this is
+                                      the key they can be joined on.
+                                    type: string
+                                  mtu:
+                                    format: int32
+                                    type: integer
+                                  portID:
+                                    description: |-
+                                      PortID identifies the port as the BMC names it (e.g. "NIC.Embedded.1").
+                                      Out-of-band only.
+                                    type: string
+                                  speedMbps:
+                                    format: int32
+                                    type: integer
+                                type: object
+                              type: array
+                            serialNumber:
+                              type: string
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      pciDevices:
+                        description: |-
+                          PCIDevices lists PCI devices. In-band only: enumerating the PCI bus requires
+                          a running OS.
+                        items:
+                          description: PCIDevice describes a device on the PCI bus.
+                            In-band only.
+                          properties:
+                            class:
+                              type: string
+                            driver:
+                              type: string
+                            model:
+                              type: string
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      product:
+                        description: |-
+                          Product describes the overall system identity — the machine's own asset
+                          details, distinct from any individual component.
+                        properties:
+                          model:
+                            type: string
+                          name:
+                            type: string
+                          serialNumber:
+                            type: string
+                          status:
+                            description: |-
+                              ComponentStatus is health/state information reported for an individual
+                              component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                              are only populated on Product (the machine's own identity), never on a
+                              per-component status.
+                            properties:
+                              health:
+                                type: string
+                              postCode:
+                                description: |-
+                                  PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                  omitempty on a value type would drop.
+                                format: int32
+                                type: integer
+                              postCodeStatus:
+                                type: string
+                              state:
+                                type: string
+                            type: object
+                          vendor:
+                            type: string
+                        type: object
+                      psus:
+                        description: PSUs lists power supply units. Out-of-band only.
+                        items:
+                          description: PSU describes a power supply unit. Out-of-band
+                            only.
+                          properties:
+                            description:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            powerCapacityWatts:
+                              format: int64
+                              type: integer
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      storageControllers:
+                        description: StorageControllers lists storage controllers.
+                          Out-of-band only.
+                        items:
+                          description: StorageController describes a storage controller.
+                            Out-of-band only.
+                          properties:
+                            description:
+                              type: string
+                            firmwareVersion:
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                      tpms:
+                        description: TPMs lists trusted platform modules. Out-of-band
+                          only.
+                        items:
+                          description: AttributeTPM describes a trusted platform module.
+                            Out-of-band only.
+                          properties:
+                            firmwareVersion:
+                              type: string
+                            interfaceType:
+                              description: InterfaceType is the TPM interface (e.g.
+                                "TPM2_0").
+                              type: string
+                            model:
+                              type: string
+                            serialNumber:
+                              type: string
+                            status:
+                              description: |-
+                                ComponentStatus is health/state information reported for an individual
+                                component. PostCode and PostCodeStatus are device-level POST diagnostics and
+                                are only populated on Product (the machine's own identity), never on a
+                                per-component status.
+                              properties:
+                                health:
+                                  type: string
+                                postCode:
+                                  description: |-
+                                    PostCode is a pointer because 0 is a meaningful POST code (success), which
+                                    omitempty on a value type would drop.
+                                  format: int32
+                                  type: integer
+                                postCodeStatus:
+                                  type: string
+                                state:
+                                  type: string
+                              type: object
+                            vendor:
+                              type: string
+                          type: object
+                        type: array
+                    type: object
+                type: object
               conditions:
                 description: Conditions represents the latest available observations
                   of an object's current state.
                 items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
                   properties:
-                    lastUpdateTime:
-                      description: LastUpdateTime of the condition.
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
                       format: date-time
                       type: string
                     message:
-                      description: Message represents human readable message indicating
-                        details about last transition.
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
                       type: string
                     observedGeneration:
                       description: |-
-                        ObservedGeneration is the generation of the BMC that was last observed by the controller.
-                        It is used to determine if the condition is up to date with the latest changes.
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
                       format: int64
+                      minimum: 0
                       type: integer
-                    status:
+                    reason:
                       description: |-
-                        Status is the status of the Job condition.
-                        Can be True or False.
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
                       type: string
                     type:
-                      description: Type of the Job condition.
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
                   required:
+                  - lastTransitionTime
+                  - message
+                  - reason
                   - status
                   - type
                   type: object
                 type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
             type: object
         type: object
     served: true

@@ -5,73 +5,128 @@ metadata:
   name: example
   namespace: tinkerbell
   annotations:
+    # While set, the Workflow doesn't start; the value is the reason. Remove it to start the Workflow.
     tinkerbell.org/disabled: "waiting for hardware readiness"
 spec:
-  # Disabled pauses the Workflow without deleting it. The tinkerbell.org/disabled
-  # annotation above is an optional human-readable reason for the pause.
-  disabled: true
-  globals:
-    env:
-      globalOne: "1"
-    templateMap:
-      "globalKey": "value"
-      "artifactServer": "{{ .references.mysecret.data.datacenterSpecificURL | b64dec }}"
-    volumes:
-      - "/etc/data2:/data2:ro"
-  # References can be used in Workflow templating. They fetch external objects
-  # (Secrets, ConfigMaps, etc.) and expose their data under `.references.<name>`.
+  agents:
+    - id: "switch-agent-1"
+      authentication:
+        wireguard:
+          publicKey: "q4Hc8Q2rG0b1m9q2Wc7gB2sGq0bR3iX9Uo8nKp1vT0E="
+  env:
+    globalOne: "1"
   references:
     "mysecret":
+      group: ""
       name: "secret01"
-      namespace: "tinkerbell"
       resource: "secrets"
       version: "v1"
-  timeoutSeconds: 600
+  vars:
+    exampleVar: "exampleValue"
+    globalKey: "value"
+    artifactServer: "{{ .references.mysecret.data.datacenterSpecificURL | b64dec }}"
+  volumes:
+    - "/etc/data2:/data2:ro"
   tasks:
-    - agentID: "1234"
-      extra:
-        env:
-          workflowOne: "1"
-        templateMap:
-          "workflowKey": "value"
-        volumes:
-          - "/etc/data3:/data4:ro"
-      hardware:
-        bootOptions:
-          toggleNetboot: true
-          #isoURL: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
-          #isoURL can be templated, for example:
-          #isoURL: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
-          bootMode: customboot
-          customboot:
-            preOperations:
-              - powerAction: "off"
-                timeoutSeconds: 30
-              - virtualMediaAction:
-                  mediaURL: "https://example.com/captain.iso"
-                  kind: "CD"
-                timeoutSeconds: 60
-              - bootDevice:
-                  name: "cdrom" # pxe, disk, bios, cdrom, safe
-                  persistent: false
-                  efiBoot: true
-              - powerAction: "on" # on, off, soft, status, cycle, reset
-            postOperations:
-              - powerAction: "off"
-              - virtualMediaAction:
-                  mediaURL: "" # empty to eject media
-                  kind: "CD"
-              - bootDevice:
-                  name: "disk"
-                  persistent: true
-                  efiBoot: true
-              - powerAction: "cycle" # on, off, soft, status, cycle, reset
+    - name: "move-switch-port"
+      target:
+        agentID: "switch-agent-1"
+      renderPolicy: "OnCreate"
+      taskRef:
+        name: "move-switch-port"
+      timeoutSeconds: 600
+    - name: "provision"
+      target:
         hardwareRef:
           name: "example"
-          namespace: "tinkerbell"
-      timeoutSeconds: 600
+      boot:
+        netbootPolicy: "EnabledDuringTask" # Unchanged, EnabledDuringTask
+        method: "CustomBoot" # Netboot, ISOBoot, CustomBoot
+        # With method ISOBoot, isoBoot is optional; without it, the Hardware's osie.isoURL is used:
+        #isoBoot:
+        #  url: "https://tinkerbell.org/iso/00-01-02-03-04-05/captain.iso"
+        #  url can be templated, for example:
+        #  url: 'https://tinkerbell.org/iso/{{ keys .hardware.spec.networkInterfaces | sortAlpha | first | replace ":" "-" }}/captain.iso'
+        customBoot:
+          preOperations:
+            - power: "Off"
+              timeoutSeconds: 30
+            - virtualMedia:
+                kind: "CD"
+                state: "Inserted" # Inserted, Ejected
+                url: "https://example.com/captain.iso" # required when Inserted
+              timeoutSeconds: 60
+            - bootDevice:
+                name: "CDROM" # PXE, Disk, BIOS, CDROM, Safe, USB, USBCDROM, UEFIHTTP
+                override: "Once" # Once, Persistent. Unset: Once
+                mode: "UEFI" # UEFI, BIOS. Unset: the Hardware's platform.firmware
+            #- networkBootConfig: # firmware settings; they take effect at the next reset
+            #    pxe:
+            #      enabled: false
+            #    http:
+            #      enabled: true
+            #      url: "https://example.com/boot/bootx64.efi"
+            #      tlsMode: "OneWay" # None, OneWay. Not supported on every BMC.
+            # Each secureBoot operation sets exactly one field.
+            #- secureBoot:
+            #    enabled: true
+            #- secureBoot:
+            #    policy: "Custom" # Standard, Custom
+            #- secureBoot:
+            #    resetKeys:
+            #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
+            #- secureBoot:
+            #    resetKeys:
+            #      database: "db" # KEK, db, dbx. Unset: every database
+            #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
+            #- secureBoot:
+            #    certificateImport:
+            #      database: "db" # PK, KEK, db, dbx
+            #      certificatePEMConfigMapRef:
+            #        name: "secure-boot-certs"
+            #        key: "db.pem"
+            - power: "On" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
+          postOperations:
+            - power: "Off"
+              timeoutSeconds: 30
+            - virtualMedia:
+                kind: "CD"
+                state: "Ejected"
+            - bootDevice:
+                name: "Disk"
+                override: "Persistent"
+            #- networkBootConfig:
+            #    http:
+            #      enabled: false
+            #    pxe:
+            #      enabled: true
+            # Each secureBoot operation sets exactly one field.
+            #- secureBoot:
+            #    enabled: true
+            #- secureBoot:
+            #    policy: "Standard" # Standard, Custom
+            #- secureBoot:
+            #    resetKeys:
+            #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
+            #- secureBoot:
+            #    resetKeys:
+            #      database: "dbx" # KEK, db, dbx. Unset: every database
+            #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
+            #- secureBoot:
+            #    certificateImport:
+            #      database: "db" # PK, KEK, db, dbx
+            #      certificatePEMConfigMapRef:
+            #        name: "secure-boot-certs"
+            #        key: "db.pem"
+            - power: "PowerCycle" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
+      env:
+        workflowOne: "1"
+      vars:
+        workflowKey: "value"
+      volumes:
+        - "/etc/data3:/data4:ro"
+      renderPolicy: "OnCheckIn"
       taskRef:
         name: "example"
-        namespace: "tinkerbell"
-  vars:
-      exampleVar: "exampleValue"
+      timeoutSeconds: 600
+  timeoutSeconds: 800

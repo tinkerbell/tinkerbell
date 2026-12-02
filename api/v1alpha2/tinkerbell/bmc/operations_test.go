@@ -11,18 +11,17 @@ func TestString(t *testing.T) {
 		value    string
 		expected string
 	}{
-		"PowerOn":         {PowerActionOn.String(), "on"},
-		"PowerHardOff":    {PowerActionHardOff.String(), "off"},
-		"PowerSoftOff":    {PowerActionSoftOff.String(), "soft"},
-		"PowerCycle":      {PowerActionCycle.String(), "cycle"},
-		"PowerReset":      {PowerActionReset.String(), "reset"},
-		"PowerStatus":     {PowerActionStatus.String(), "status"},
-		"BootDevicePXE":   {BootDevicePXE.String(), "pxe"},
-		"BootDeviceDisk":  {BootDeviceDisk.String(), "disk"},
-		"BootDeviceBIOS":  {BootDeviceBIOS.String(), "bios"},
-		"BootDeviceCDROM": {BootDeviceCDROM.String(), "cdrom"},
-		"BootDeviceSafe":  {BootDeviceSafe.String(), "safe"},
-		"VirtualMediaCD":  {VirtualMediaCD.String(), "CD"},
+		"PowerOn":               {PowerOperationOn.String(), "On"},
+		"PowerOff":              {PowerOperationOff.String(), "Off"},
+		"PowerGracefulShutdown": {PowerOperationGracefulShutdown.String(), "GracefulShutdown"},
+		"PowerForceRestart":     {PowerOperationForceRestart.String(), "ForceRestart"},
+		"PowerPowerCycle":       {PowerOperationPowerCycle.String(), "PowerCycle"},
+		"BootDevicePXE":         {BootDevicePXE.String(), "PXE"},
+		"BootDeviceDisk":        {BootDeviceDisk.String(), "Disk"},
+		"BootDeviceBIOS":        {BootDeviceBIOS.String(), "BIOS"},
+		"BootDeviceCDROM":       {BootDeviceCDROM.String(), "CDROM"},
+		"BootDeviceSafe":        {BootDeviceSafe.String(), "Safe"},
+		"VirtualMediaCD":        {VirtualMediaCD.String(), "CD"},
 	}
 
 	for name, test := range tests {

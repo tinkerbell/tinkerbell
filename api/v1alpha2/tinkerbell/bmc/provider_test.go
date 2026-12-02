@@ -11,13 +11,13 @@ func TestProviderString(t *testing.T) {
 		provider ProviderName
 		expected string
 	}{
-		"IPMITool":   {ProviderNameIPMITool, "ipmitool"},
-		"AsrockRack": {ProviderNameAsrockRack, "asrockrack"},
-		"Gofish":     {ProviderNameGofish, "gofish"},
+		"IPMITool":   {ProviderNameIPMITool, "IPMITool"},
+		"ASRockRack": {ProviderNameASRockRack, "ASRockRack"},
+		"Redfish":    {ProviderNameRedfish, "Redfish"},
 		"IntelAMT":   {ProviderNameIntelAMT, "IntelAMT"},
-		"Dell":       {ProviderNameDell, "dell"},
-		"Supermicro": {ProviderNameSupermicro, "supermicro"},
-		"OpenBMC":    {ProviderNameOpenBMC, "openbmc"},
+		"Dell":       {ProviderNameDell, "Dell"},
+		"Supermicro": {ProviderNameSupermicro, "Supermicro"},
+		"OpenBMC":    {ProviderNameOpenBMC, "OpenBMC"},
 	}
 
 	for name, test := range tests {
