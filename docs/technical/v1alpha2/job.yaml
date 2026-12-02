@@ -7,21 +7,95 @@ metadata:
 spec:
   hardwareRef:
     name: example
-    namespace: tinkerbell
   #connection:
   #  host: 0.0.0.0
-  #  credentialsRef:
+  #  credentialsSecretRef:
   #    name: bm-auth
-  #    namespace: tinkerbell
-  #  insecureTLS: false
+  #    usernameKey: user # unset: username
+  #    passwordKey: pass # unset: password
+  #  tls:
+  #    caBundleConfigMapRef:
+  #      name: bmc-ca
+  #      key: ca.crt
+  #  providerSelection:
+  #    policy: "Only" # Prefer, Only
+  #    providers:
+  #      - "Redfish"
+  #      - "IPMITool"
+  #  providerOptions:
+  #    homeAssistant:
+  #      switchEntityID: "switch.server_rack_outlet_1"
+  #      powerOperationDelaySeconds: 5
+  #    redfish:
+  #      port: 443
+  #      useBasicAuth: false
+  #      systemName: "System.Embedded.1"
+  #      etagMatchDisabled: false
+  #    ipmiTool:
+  #      port: 623
+  #      cipherSuite: "3"
+  #    intelAMT:
+  #      port: 16992
+  #      hostScheme: "http"
+  #    rpc:
+  #      consumerURL: "https://rpc-consumer.example.com"
+  #      logNotificationsDisabled: false
+  #      request:
+  #        httpContentType: "application/json"
+  #        httpMethod: "POST"
+  #        staticHeaders:
+  #          X-Custom-Header:
+  #            - "custom-value"
+  #        timestampFormat: "2006-01-02T15:04:05Z07:00"
+  #        timestampHeader: "X-BMCLIB-Timestamp"
+  #      signature:
+  #        headerName: "X-BMCLIB-Signature"
+  #        appendAlgorithmToHeaderDisabled: false
+  #        includedPayloadHeaders:
+  #          - "X-BMCLIB-Timestamp"
+  #      hmac:
+  #        algorithmPrefixDisabled: false
+  #        secretRefs:
+  #          sha256:
+  #            - name: "hmac-secret"
+  #              key: "current"
+  #      experimental:
+  #        customRequestPayload: '{"custom": "payload"}'
+  #        dotPath: "object.data.body"
   operations:
-    - powerAction: "off"
+    - power: "Off" # On, Off, GracefulShutdown, ForceRestart, PowerCycle
       timeoutSeconds: 600
     - bootDevice:
-        name: "pxe"
-        persistent: false
-        efiBoot: true
-    - powerAction: "on"
-    #- virtualMediaAction:
-    #    mediaURL: "https://example.com/firmware.iso"
+        name: "PXE"
+        override: "Once" # Once, Persistent
+        mode: "UEFI" # UEFI, BIOS
+    - power: "On"
+    #- virtualMedia:
     #    kind: "CD"
+    #    state: "Inserted" # Inserted, Ejected
+    #    url: "https://example.com/firmware.iso"
+    #- networkBootConfig: # firmware settings; they take effect at the next reset
+    #    pxe:
+    #      enabled: false
+    #    http:
+    #      enabled: true
+    #      url: "https://example.com/boot/bootx64.efi"
+    #      tlsMode: "OneWay" # None, OneWay. Not supported on every BMC.
+    # Each secureBoot operation sets exactly one field.
+    #- secureBoot:
+    #    enabled: true
+    #- secureBoot:
+    #    policy: "Custom" # Standard, Custom
+    #- secureBoot:
+    #    resetKeys:
+    #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys, DeletePK
+    #- secureBoot:
+    #    resetKeys:
+    #      database: "db" # KEK, db, dbx. Unset: every database
+    #      resetType: "ResetAllKeysToDefault" # ResetAllKeysToDefault, DeleteAllKeys
+    #- secureBoot:
+    #    certificateImport:
+    #      database: "db" # PK, KEK, db, dbx
+    #      certificatePEMConfigMapRef:
+    #        name: "secure-boot-certs"
+    #        key: "db.pem"

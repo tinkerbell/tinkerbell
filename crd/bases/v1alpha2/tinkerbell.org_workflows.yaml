@@ -19,32 +19,14 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.metadata.workflow.state
-      name: Workflow State
-      type: string
-    - jsonPath: .status.metadata.task.name
-      name: Task Name
-      type: string
-    - jsonPath: .status.metadata.action.name
-      name: Action Name
+    - jsonPath: .status.conditions[?(@.type=='Succeeded')].reason
+      name: State
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
-    - jsonPath: .status.metadata.task.state
-      name: Task State
-      priority: 1
-      type: string
-    - jsonPath: .status.metadata.task.agentID
-      name: Task Agent
-      priority: 1
-      type: string
-    - jsonPath: .status.metadata.task.hardware
-      name: Task Hardware
-      priority: 1
-      type: string
-    - jsonPath: .status.conditions[?(@.type=='TemplateRenderedSuccess')].status
-      name: Task Rendering
+    - jsonPath: .status.conditions[?(@.type=='Succeeded')].message
+      name: Message
       priority: 1
       type: string
     - jsonPath: .metadata.annotations['tinkerbell.org/disabled']
@@ -57,6 +39,8 @@ spec:
         description: |-
           Workflow is the Schema for the Workflow API.
           A Workflow orchestrates one or more Tasks with boot options, hardware references, and templating for provisioning Hardware.
+
+          A Workflow runs once. Its spec can't change after creation; to run different Tasks, create a new Workflow.
         properties:
           apiVersion:
             description: |-
@@ -78,47 +62,60 @@ spec:
           spec:
             description: WorkflowSpec defines Tasks and associated options.
             properties:
-              disabled:
+              agents:
                 description: |-
-                  Disabled pauses the Workflow when set to true, preventing its Tasks from
-                  executing. When false or unset, the Workflow runs normally.
-                type: boolean
-              globals:
-                description: Globals are extra configuration that is applied to all
-                  Tasks in the Workflow.
-                properties:
-                  env:
-                    additionalProperties:
+                  Agents are Agents that exist only for this Workflow, for Agents without a Hardware object.
+                  A Task runs on one of them by naming it in tasks[].target.agentID.
+                items:
+                  description: |-
+                    WorkflowAgent is an Agent that exists only for a Workflow. Its identity comes from the Workflow
+                    rather than a Hardware object.
+                  properties:
+                    authentication:
+                      description: Authentication is how the Agent proves its identity.
+                      properties:
+                        wireguard:
+                          description: Wireguard authenticates the Agent by its WireGuard
+                            key.
+                          properties:
+                            publicKey:
+                              description: PublicKey is the Agent's WireGuard public
+                                key, base64 encoded.
+                              pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$
+                              type: string
+                          required:
+                          - publicKey
+                          type: object
+                      required:
+                      - wireguard
+                      type: object
+                    id:
+                      description: ID is the Agent's ID.
+                      maxLength: 253
+                      minLength: 1
                       type: string
-                    description: Env variables defined here are additive to any existing
-                      environment variables.
-                    type: object
-                  templateMap:
-                    additionalProperties:
-                      type: string
-                    description: TemplateMap is a mapping of key/values that will
-                      be used when templating a Task.
-                    type: object
-                  volumes:
-                    description: Volumes defined here are additive to any existing
-                      volumes.
-                    items:
-                      description: "Volume is a specification for mounting a location
-                        on a Host into an Action container.\nVolumes take the form
-                        {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                        specifying a VOLUME-NAME that does not exist it will be created
-                        for you.\nExamples:\n\nRead-only bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable
-                        volume name bound to /data\n\n\tshared_volume:/data\n\nSee
-                        https://docs.docker.com/storage/volumes/ for additional details."
-                      type: string
-                    type: array
+                  required:
+                  - authentication
+                  - id
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              env:
+                additionalProperties:
+                  type: string
+                description: Env are environment variables for the Task's Actions.
                 type: object
               references:
                 additionalProperties:
+                  description: Reference identifies an object in the same namespace
+                    as the referring object.
                   properties:
                     group:
                       description: |-
-                        Group of the referent.
+                        Group of the referent. Empty means the core API group.
                         More info: https://kubernetes.io/docs/reference/using-api/#api-groups
                       type: string
                     name:
@@ -126,21 +123,23 @@ spec:
                         Name of the referent.
                         More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                       type: string
-                    namespace:
-                      description: |-
-                        Namespace of the referent.
-                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
-                      type: string
                     resource:
                       description: |-
                         Resource of the referent. Must be the pluralized kind of the referent. Must be all lowercase.
                         More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     version:
                       description: |-
-                        API version of the referent.
+                        API version of the referent. Templates depend on the referent's schema, so the version is
+                        pinned rather than resolved to the cluster's preferred version.
                         More info: https://kubernetes.io/docs/reference/using-api/#api-versioning
                       type: string
+                  required:
+                  - name
+                  - resource
+                  - version
                   type: object
                 description: |-
                   References are dynamic and defined by the user.
@@ -151,7 +150,6 @@ spec:
                   References:
                     config:
                       name: my-config
-                      namespace: tinkerbell
                       resource: configmaps
                       version: v1
 
@@ -162,503 +160,765 @@ spec:
               tasks:
                 description: Tasks that are run as part of the Workflow.
                 items:
-                  description: WorkflowTask defines a Task entry within a Workflow,
-                    binding a Task definition to an Agent and Hardware.
+                  description: WorkflowTask defines a Workflow Task, an item of a
+                    Workflow's tasks that runs a Task on an Agent or Hardware.
                   properties:
-                    agentID:
-                      description: AgentID is the ID of the Agent that is to run this
-                        Task.
-                      type: string
-                    extra:
-                      description: Extra configuration that is applied to this specific
-                        Task.
+                    boot:
+                      description: Boot controls how the Hardware in target.hardwareRef
+                        is booted for this Workflow Task.
+                      minProperties: 1
                       properties:
-                        env:
-                          additionalProperties:
-                            type: string
-                          description: Env variables defined here are additive to
-                            any existing environment variables.
-                          type: object
-                        templateMap:
-                          additionalProperties:
-                            type: string
-                          description: TemplateMap is a mapping of key/values that
-                            will be used when templating a Task.
-                          type: object
-                        volumes:
-                          description: Volumes defined here are additive to any existing
-                            volumes.
-                          items:
-                            description: "Volume is a specification for mounting a
-                              location on a Host into an Action container.\nVolumes
-                              take the form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                              specifying a VOLUME-NAME that does not exist it will
-                              be created for you.\nExamples:\n\nRead-only bind mount
-                              bound to /data\n\n\t/etc/data:/data:ro\n\nWritable volume
-                              name bound to /data\n\n\tshared_volume:/data\n\nSee
-                              https://docs.docker.com/storage/volumes/ for additional
-                              details."
-                            type: string
-                          type: array
-                      type: object
-                    hardware:
-                      description: Hardware is the Hardware and options associated
-                        with this Task.
-                      properties:
-                        bootOptions:
-                          description: |-
-                            BootOptions are options that control the booting of Hardware.
-                            These are only applicable when a HardwareRef is provided.
-                            When specified, the BootOptions will be applied using the HardwareRef defined.
+                        customBoot:
+                          description: CustomBoot configures the CustomBoot method.
                           properties:
-                            bootMode:
-                              description: BootMode is the type of booting that will
-                                be done. One of "netboot", "isoboot", or "customboot".
-                              enum:
-                              - netboot
-                              - isoboot
-                              - customboot
-                              type: string
-                            customboot:
+                            postOperations:
                               description: |-
-                                Customboot is the configuration for the "customboot" boot mode.
-                                This allows users to define custom BMC Operations for pre and post a Task.
-                              properties:
-                                postOperations:
-                                  description: |-
-                                    PostOperations are the BMC operations that will be run after all Task Actions have completed.
-                                    In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
-                                    These operations will be run only if all the associated Task Actions complete successfully.
-                                  items:
-                                    description: |-
-                                      Operations defines the operations that can be performed against a BMC.
-                                      Only a single field in the struct should be defined at any given time
-                                      as only one operation can be performed at a time.
-                                      For example either PowerAction or BootDevice.
+                                PostOperations are the BMC operations that run after the Task, only if it succeeds.
+                                In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
+                              items:
+                                description: Operation is a single operation against
+                                  a BMC. Exactly one of its operation fields must
+                                  be set.
+                                properties:
+                                  bootDevice:
+                                    description: BootDevice sets the machine's first
+                                      boot device.
                                     properties:
-                                      bootDevice:
-                                        description: BootDevice is the device to set
-                                          as the first boot device on the Machine.
-                                        properties:
-                                          efiBoot:
-                                            description: EFIBoot indicates whether
-                                              the boot device should be set to efiboot
-                                              mode.
-                                            type: boolean
-                                          name:
-                                            description: |-
-                                              Name is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
-                                              disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
-                                              presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
-                                              where it is an optical device.
-                                            type: string
-                                          persistent:
-                                            description: Persistent indicates whether
-                                              the boot device should be set persistently
-                                              as the first boot device.
-                                            type: boolean
-                                        type: object
-                                      powerAction:
-                                        description: PowerAction represents a baseboard
-                                          management power operation.
-                                        enum:
-                                        - "on"
-                                        - "off"
-                                        - soft
-                                        - status
-                                        - cycle
-                                        - reset
-                                        type: string
-                                      timeoutSeconds:
+                                      mode:
                                         description: |-
-                                          TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
-                                          If not defined, the default from the runtime is used.
-                                        format: int64
-                                        type: integer
-                                      virtualMediaAction:
-                                        description: VirtualMediaAction represents
-                                          a baseboard management virtual media insert/eject.
+                                          Mode is the firmware interface the device is booted with. Unset means the boot mode of the
+                                          Hardware the operation is for, or UEFI when there is no Hardware.
+                                        enum:
+                                        - UEFI
+                                        - BIOS
+                                        type: string
+                                      name:
+                                        description: |-
+                                          Name is the device to set as the first boot device. To boot virtual media, use the device the
+                                          BMC presents it as, for example USBCDROM on some Supermicro, USB on NVIDIA's OpenBMC (GB200)
+                                          and CDROM where it is an optical device.
+                                        enum:
+                                        - PXE
+                                        - Disk
+                                        - BIOS
+                                        - CDROM
+                                        - Safe
+                                        - USB
+                                        - USBCDROM
+                                        - UEFIHTTP
+                                        type: string
+                                      override:
+                                        description: Override is how long the setting
+                                          lasts. Unset means Once.
+                                        enum:
+                                        - Once
+                                        - Persistent
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  networkBootConfig:
+                                    description: NetworkBootConfig configures the
+                                      machine's network boot protocols, PXE and UEFI
+                                      HTTP Boot.
+                                    minProperties: 1
+                                    properties:
+                                      http:
+                                        description: HTTP configures UEFI HTTP Boot.
+                                          Unset leaves it as it is.
+                                        minProperties: 1
                                         properties:
-                                          kind:
-                                            description: Kind represents the kind
-                                              of virtual media.
+                                          enabled:
+                                            description: Enabled turns UEFI HTTP Boot,
+                                              IPv4 and IPv6 both, on (true) or off
+                                              (false).
+                                            type: boolean
+                                          tlsMode:
+                                            description: |-
+                                              TLSMode is the TLS authentication mode UEFI HTTP Boot uses to connect to its boot server.
+                                              Some hardware defaults to OneWay, which rejects a URL that isn't HTTPS. Not every BMC
+                                              supports it (Dell does); the operation fails with the provider's error if the BMC doesn't.
+                                            enum:
+                                            - None
+                                            - OneWay
                                             type: string
-                                          mediaURL:
-                                            description: mediaURL represents the URL
-                                              of the image to be inserted into the
-                                              virtual media, or empty to eject media.
+                                          url:
+                                            description: URL is where UEFI HTTP Boot
+                                              fetches its boot image from. Setting
+                                              it doesn't turn HTTP Boot on.
+                                            format: uri
                                             type: string
+                                            x-kubernetes-validations:
+                                            - message: url must be an http or https
+                                                URL
+                                              rule: self.startsWith('http://') ||
+                                                self.startsWith('https://')
+                                        type: object
+                                      pxe:
+                                        description: PXE configures legacy PXE boot.
+                                          Unset leaves it as it is.
+                                        properties:
+                                          enabled:
+                                            description: Enabled turns PXE boot on
+                                              (true) or off (false).
+                                            type: boolean
                                         required:
-                                        - kind
+                                        - enabled
                                         type: object
                                     type: object
-                                    x-kubernetes-validations:
-                                    - message: only one of powerAction, bootDevice,
-                                        or virtualMediaAction can be specified
-                                      rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
-                                        ? 1 : 0) + (has(self.virtualMediaAction) ?
-                                        1 : 0) == 1'
-                                  type: array
-                                preOperations:
-                                  description: |-
-                                    PreOperations are the BMC operations that will be run before any Task Actions.
-                                    In most cases these operations should get a machine into a state where a Tink Agent is running.
-                                  items:
+                                  power:
+                                    description: Power changes the machine's power
+                                      state.
+                                    enum:
+                                    - "On"
+                                    - "Off"
+                                    - GracefulShutdown
+                                    - ForceRestart
+                                    - PowerCycle
+                                    type: string
+                                  secureBoot:
                                     description: |-
-                                      Operations defines the operations that can be performed against a BMC.
-                                      Only a single field in the struct should be defined at any given time
-                                      as only one operation can be performed at a time.
-                                      For example either PowerAction or BootDevice.
+                                      SecureBoot changes the machine's UEFI Secure Boot: turning it on or off, setting its key
+                                      policy, resetting its keys, or importing a certificate.
+                                    maxProperties: 1
+                                    minProperties: 1
                                     properties:
-                                      bootDevice:
-                                        description: BootDevice is the device to set
-                                          as the first boot device on the Machine.
+                                      certificateImport:
+                                        description: CertificateImport imports a certificate
+                                          into a single Secure Boot key database.
                                         properties:
-                                          efiBoot:
-                                            description: EFIBoot indicates whether
-                                              the boot device should be set to efiboot
-                                              mode.
-                                            type: boolean
-                                          name:
+                                          certificatePEMConfigMapRef:
                                             description: |-
-                                              Name is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
-                                              disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
-                                              presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
-                                              where it is an optical device.
-                                            type: string
-                                          persistent:
-                                            description: Persistent indicates whether
-                                              the boot device should be set persistently
-                                              as the first boot device.
-                                            type: boolean
-                                        type: object
-                                      powerAction:
-                                        description: PowerAction represents a baseboard
-                                          management power operation.
-                                        enum:
-                                        - "on"
-                                        - "off"
-                                        - soft
-                                        - status
-                                        - cycle
-                                        - reset
-                                        type: string
-                                      timeoutSeconds:
-                                        description: |-
-                                          TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
-                                          If not defined, the default from the runtime is used.
-                                        format: int64
-                                        type: integer
-                                      virtualMediaAction:
-                                        description: VirtualMediaAction represents
-                                          a baseboard management virtual media insert/eject.
-                                        properties:
-                                          kind:
-                                            description: Kind represents the kind
-                                              of virtual media.
-                                            type: string
-                                          mediaURL:
-                                            description: mediaURL represents the URL
-                                              of the image to be inserted into the
-                                              virtual media, or empty to eject media.
+                                              CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                              Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                              isn't secret, but is typically too large and too reused across Workflows to inline
+                                              directly into an Action.
+                                            properties:
+                                              key:
+                                                description: Key within the ConfigMap's
+                                                  data.
+                                                minLength: 1
+                                                type: string
+                                              name:
+                                                description: Name of the ConfigMap.
+                                                minLength: 1
+                                                type: string
+                                            required:
+                                            - key
+                                            - name
+                                            type: object
+                                          database:
+                                            description: Database is the UEFI Secure
+                                              Boot key database to import the certificate
+                                              into.
+                                            enum:
+                                            - PK
+                                            - KEK
+                                            - db
+                                            - dbx
                                             type: string
                                         required:
-                                        - kind
+                                        - certificatePEMConfigMapRef
+                                        - database
                                         type: object
+                                      enabled:
+                                        description: Enabled turns UEFI Secure Boot
+                                          on (true) or off (false).
+                                        type: boolean
+                                      policy:
+                                        description: |-
+                                          Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                          keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                          Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                          every BMC supports it; the operation fails with the provider's error if the BMC doesn't.
+                                        enum:
+                                        - Standard
+                                        - Custom
+                                        type: string
+                                      resetKeys:
+                                        description: ResetKeys resets or deletes Secure
+                                          Boot keys, in all key databases or in one.
+                                        properties:
+                                          database:
+                                            description: |-
+                                              Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                              included. PK is not offered; use DeletePK, without a database, to clear it.
+                                            enum:
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                          resetType:
+                                            description: |-
+                                              ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                              platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                              on every database and DeletePK both put the firmware in Setup Mode.
+                                            enum:
+                                            - ResetAllKeysToDefault
+                                            - DeleteAllKeys
+                                            - DeletePK
+                                            type: string
+                                        required:
+                                        - resetType
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: DeletePK can't be used with a database;
+                                            it applies to PK only
+                                          rule: '!has(self.database) || self.resetType
+                                            != ''DeletePK'''
+                                    type: object
+                                  timeoutSeconds:
+                                    description: |-
+                                      TimeoutSeconds is how long the operation may run before it fails.
+                                      Unset means the runtime's default.
+                                    format: int64
+                                    minimum: 1
+                                    type: integer
+                                  virtualMedia:
+                                    description: VirtualMedia sets what the machine's
+                                      virtual media holds.
+                                    properties:
+                                      kind:
+                                        description: Kind is the kind of virtual media.
+                                        type: string
+                                      state:
+                                        description: State is whether the virtual
+                                          media holds an image.
+                                        enum:
+                                        - Inserted
+                                        - Ejected
+                                        type: string
+                                      url:
+                                        description: URL is the image the virtual
+                                          media holds when State is Inserted.
+                                        format: uri
+                                        type: string
+                                    required:
+                                    - kind
+                                    - state
                                     type: object
                                     x-kubernetes-validations:
-                                    - message: only one of powerAction, bootDevice,
-                                        or virtualMediaAction can be specified
-                                      rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
-                                        ? 1 : 0) + (has(self.virtualMediaAction) ?
-                                        1 : 0) == 1'
-                                  type: array
-                              type: object
-                            isoURL:
+                                    - message: url is required when state is Inserted
+                                        and not allowed when state is Ejected
+                                      rule: 'self.state == ''Inserted'' ? has(self.url)
+                                        : !has(self.url)'
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of power, bootDevice, virtualMedia,
+                                    networkBootConfig, or secureBoot must be specified
+                                  rule: '(has(self.power) ? 1 : 0) + (has(self.bootDevice)
+                                    ? 1 : 0) + (has(self.virtualMedia) ? 1 : 0) +
+                                    (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                                    ? 1 : 0) == 1'
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            preOperations:
                               description: |-
-                                ISOURL is the URL of the ISO that will be one-time booted.
-                                When this field is set, a job.bmc.tinkerbell.org object will be created
-                                for getting the associated Hardware into a CDROM booting state.
-                                A Workflow Hardware Reference that contains a bmc must be provided.
-                                BootMode must be set to "isoboot".
+                                PreOperations are the BMC operations that run before the Task.
+                                In most cases these operations should get a machine into a state where a Tink Agent is running.
+                              items:
+                                description: Operation is a single operation against
+                                  a BMC. Exactly one of its operation fields must
+                                  be set.
+                                properties:
+                                  bootDevice:
+                                    description: BootDevice sets the machine's first
+                                      boot device.
+                                    properties:
+                                      mode:
+                                        description: |-
+                                          Mode is the firmware interface the device is booted with. Unset means the boot mode of the
+                                          Hardware the operation is for, or UEFI when there is no Hardware.
+                                        enum:
+                                        - UEFI
+                                        - BIOS
+                                        type: string
+                                      name:
+                                        description: |-
+                                          Name is the device to set as the first boot device. To boot virtual media, use the device the
+                                          BMC presents it as, for example USBCDROM on some Supermicro, USB on NVIDIA's OpenBMC (GB200)
+                                          and CDROM where it is an optical device.
+                                        enum:
+                                        - PXE
+                                        - Disk
+                                        - BIOS
+                                        - CDROM
+                                        - Safe
+                                        - USB
+                                        - USBCDROM
+                                        - UEFIHTTP
+                                        type: string
+                                      override:
+                                        description: Override is how long the setting
+                                          lasts. Unset means Once.
+                                        enum:
+                                        - Once
+                                        - Persistent
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  networkBootConfig:
+                                    description: NetworkBootConfig configures the
+                                      machine's network boot protocols, PXE and UEFI
+                                      HTTP Boot.
+                                    minProperties: 1
+                                    properties:
+                                      http:
+                                        description: HTTP configures UEFI HTTP Boot.
+                                          Unset leaves it as it is.
+                                        minProperties: 1
+                                        properties:
+                                          enabled:
+                                            description: Enabled turns UEFI HTTP Boot,
+                                              IPv4 and IPv6 both, on (true) or off
+                                              (false).
+                                            type: boolean
+                                          tlsMode:
+                                            description: |-
+                                              TLSMode is the TLS authentication mode UEFI HTTP Boot uses to connect to its boot server.
+                                              Some hardware defaults to OneWay, which rejects a URL that isn't HTTPS. Not every BMC
+                                              supports it (Dell does); the operation fails with the provider's error if the BMC doesn't.
+                                            enum:
+                                            - None
+                                            - OneWay
+                                            type: string
+                                          url:
+                                            description: URL is where UEFI HTTP Boot
+                                              fetches its boot image from. Setting
+                                              it doesn't turn HTTP Boot on.
+                                            format: uri
+                                            type: string
+                                            x-kubernetes-validations:
+                                            - message: url must be an http or https
+                                                URL
+                                              rule: self.startsWith('http://') ||
+                                                self.startsWith('https://')
+                                        type: object
+                                      pxe:
+                                        description: PXE configures legacy PXE boot.
+                                          Unset leaves it as it is.
+                                        properties:
+                                          enabled:
+                                            description: Enabled turns PXE boot on
+                                              (true) or off (false).
+                                            type: boolean
+                                        required:
+                                        - enabled
+                                        type: object
+                                    type: object
+                                  power:
+                                    description: Power changes the machine's power
+                                      state.
+                                    enum:
+                                    - "On"
+                                    - "Off"
+                                    - GracefulShutdown
+                                    - ForceRestart
+                                    - PowerCycle
+                                    type: string
+                                  secureBoot:
+                                    description: |-
+                                      SecureBoot changes the machine's UEFI Secure Boot: turning it on or off, setting its key
+                                      policy, resetting its keys, or importing a certificate.
+                                    maxProperties: 1
+                                    minProperties: 1
+                                    properties:
+                                      certificateImport:
+                                        description: CertificateImport imports a certificate
+                                          into a single Secure Boot key database.
+                                        properties:
+                                          certificatePEMConfigMapRef:
+                                            description: |-
+                                              CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                              Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                              isn't secret, but is typically too large and too reused across Workflows to inline
+                                              directly into an Action.
+                                            properties:
+                                              key:
+                                                description: Key within the ConfigMap's
+                                                  data.
+                                                minLength: 1
+                                                type: string
+                                              name:
+                                                description: Name of the ConfigMap.
+                                                minLength: 1
+                                                type: string
+                                            required:
+                                            - key
+                                            - name
+                                            type: object
+                                          database:
+                                            description: Database is the UEFI Secure
+                                              Boot key database to import the certificate
+                                              into.
+                                            enum:
+                                            - PK
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                        required:
+                                        - certificatePEMConfigMapRef
+                                        - database
+                                        type: object
+                                      enabled:
+                                        description: Enabled turns UEFI Secure Boot
+                                          on (true) or off (false).
+                                        type: boolean
+                                      policy:
+                                        description: |-
+                                          Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                          keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                          Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                          every BMC supports it; the operation fails with the provider's error if the BMC doesn't.
+                                        enum:
+                                        - Standard
+                                        - Custom
+                                        type: string
+                                      resetKeys:
+                                        description: ResetKeys resets or deletes Secure
+                                          Boot keys, in all key databases or in one.
+                                        properties:
+                                          database:
+                                            description: |-
+                                              Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                              included. PK is not offered; use DeletePK, without a database, to clear it.
+                                            enum:
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                          resetType:
+                                            description: |-
+                                              ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                              platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                              on every database and DeletePK both put the firmware in Setup Mode.
+                                            enum:
+                                            - ResetAllKeysToDefault
+                                            - DeleteAllKeys
+                                            - DeletePK
+                                            type: string
+                                        required:
+                                        - resetType
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: DeletePK can't be used with a database;
+                                            it applies to PK only
+                                          rule: '!has(self.database) || self.resetType
+                                            != ''DeletePK'''
+                                    type: object
+                                  timeoutSeconds:
+                                    description: |-
+                                      TimeoutSeconds is how long the operation may run before it fails.
+                                      Unset means the runtime's default.
+                                    format: int64
+                                    minimum: 1
+                                    type: integer
+                                  virtualMedia:
+                                    description: VirtualMedia sets what the machine's
+                                      virtual media holds.
+                                    properties:
+                                      kind:
+                                        description: Kind is the kind of virtual media.
+                                        type: string
+                                      state:
+                                        description: State is whether the virtual
+                                          media holds an image.
+                                        enum:
+                                        - Inserted
+                                        - Ejected
+                                        type: string
+                                      url:
+                                        description: URL is the image the virtual
+                                          media holds when State is Inserted.
+                                        format: uri
+                                        type: string
+                                    required:
+                                    - kind
+                                    - state
+                                    type: object
+                                    x-kubernetes-validations:
+                                    - message: url is required when state is Inserted
+                                        and not allowed when state is Ejected
+                                      rule: 'self.state == ''Inserted'' ? has(self.url)
+                                        : !has(self.url)'
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of power, bootDevice, virtualMedia,
+                                    networkBootConfig, or secureBoot must be specified
+                                  rule: '(has(self.power) ? 1 : 0) + (has(self.bootDevice)
+                                    ? 1 : 0) + (has(self.virtualMedia) ? 1 : 0) +
+                                    (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                                    ? 1 : 0) == 1'
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          type: object
+                        isoBoot:
+                          description: ISOBoot configures the ISOBoot method.
+                          minProperties: 1
+                          properties:
+                            url:
+                              description: |-
+                                URL is the ISO to boot the Hardware from.
+                                Unset means the Hardware's osie.isoURL.
                               format: uri
                               type: string
-                            toggleNetboot:
-                              description: |-
-                                ToggleNetboot indicates whether the the field in the associated Hardware for allowing network booting should
-                                be enabled before the Task is executed and disabled after the Task has completed successfully.
-                                A Hardware Reference must be provided.
-                              type: boolean
                           type: object
+                        method:
+                          description: |-
+                            Method is how the Hardware is booted before the Task runs.
+                            Unset means the Workflow doesn't boot the Hardware.
+                          enum:
+                          - Netboot
+                          - ISOBoot
+                          - CustomBoot
+                          type: string
+                        netbootPolicy:
+                          description: |-
+                            NetbootPolicy is what the Workflow does with the Hardware's netboot setting.
+                            Unset means Unchanged.
+                          enum:
+                          - Unchanged
+                          - EnabledDuringTask
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: isoBoot can only be set when method is ISOBoot
+                        rule: '!has(self.isoBoot) || (has(self.method) && self.method
+                          == ''ISOBoot'')'
+                      - message: customBoot must be set when, and only when, method
+                          is CustomBoot
+                        rule: has(self.customBoot) == (has(self.method) && self.method
+                          == 'CustomBoot')
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: Env are environment variables for the Task's Actions.
+                      type: object
+                    name:
+                      description: Name identifies the Workflow Task within the Workflow.
+                        It must be unique among the Workflow's Tasks.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    renderPolicy:
+                      default: OnCreate
+                      description: |-
+                        RenderPolicy picks when the Task is rendered. OnCheckIn renders the Task, along with the
+                        Hardware and Workflow it reads, when the Task's Agent checks in.
+                      enum:
+                      - OnCreate
+                      - OnCheckIn
+                      type: string
+                    target:
+                      description: Target is where the Workflow Task runs.
+                      properties:
+                        agentID:
+                          description: |-
+                            AgentID is the ID of the Workflow-scoped Agent, from spec.agents, that runs the Task.
+                            Mutually exclusive with HardwareRef.
+                          maxLength: 253
+                          type: string
                         hardwareRef:
                           description: |-
-                            HardwareRef is the Hardware object associated with this Task.
-                            This is used if the Task has templating that requires Hardware information.
-                            Required when BootOptions is set.
+                            HardwareRef is the Hardware the Workflow Task is for. The Task runs on the Hardware's Agent,
+                            templates read the Hardware as .hardware, and the Workflow Task's boot boots it.
+                            Mutually exclusive with AgentID.
                           properties:
                             name:
                               description: Name of the object.
+                              minLength: 1
                               type: string
-                            namespace:
-                              description: Namespace where the object resides.
-                              type: string
+                          required:
+                          - name
                           type: object
-                          x-kubernetes-validations:
-                          - message: name and namespace must both be specified or
-                              both be empty
-                            rule: (has(self.name) && self.name != "") == (has(self.namespace)
-                              && self.namespace != "")
                       type: object
                       x-kubernetes-validations:
-                      - message: hardwareRef is required when bootOptions is set
-                        rule: '!has(self.bootOptions) || has(self.hardwareRef)'
+                      - message: exactly one of hardwareRef or agentID must be specified
+                        rule: has(self.hardwareRef) != has(self.agentID)
                     taskRef:
-                      description: TaskRef is the Task associated with this Workflow.
+                      description: |-
+                        TaskRef is the Task associated with this Workflow.
+                        Omit it for a Workflow Task that only boots the Hardware.
                       properties:
                         name:
                           description: Name of the object.
+                          minLength: 1
                           type: string
-                        namespace:
-                          description: Namespace where the object resides.
-                          type: string
+                      required:
+                      - name
                       type: object
-                      x-kubernetes-validations:
-                      - message: name and namespace must both be specified or both
-                          be empty
-                        rule: (has(self.name) && self.name != "") == (has(self.namespace)
-                          && self.namespace != "")
                     timeoutSeconds:
                       description: |-
-                        TimeoutSeconds is the duration before a Task time out is reached.
-                        A zero or nil value means no timeout.
+                        TimeoutSeconds is how long this Workflow Task may run before it fails. The time starts when its
+                        boot operations start, or when an Agent picks up its Task if it has none, and includes
+                        retries and the boot operations that run after the Task. Unset means no limit.
                       format: int64
+                      minimum: 1
                       type: integer
+                    vars:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Vars are values the Task can read in templates through .workflow, such as
+                        {{ .workflow.spec.vars.key }}.
+                      type: object
+                    volumes:
+                      description: Volumes are added to the volumes of the Task's
+                        Actions.
+                      items:
+                        description: "Volume is a specification for mounting a location
+                          on a Host into an Action container.\nVolumes take the form
+                          {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
+                          specifying a VOLUME-NAME that does not exist it will be
+                          created for you.\nExamples:\n\nRead-only bind mount bound
+                          to /data\n\n\t/etc/data:/data:ro\n\nWritable volume name
+                          bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
+                          for additional details."
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                  required:
+                  - name
+                  - target
                   type: object
+                  x-kubernetes-validations:
+                  - message: boot requires target.hardwareRef
+                    rule: '!has(self.boot) || has(self.target.hardwareRef)'
+                  - message: at least one of taskRef or boot must be specified
+                    rule: has(self.taskRef) || has(self.boot)
+                maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               timeoutSeconds:
                 description: |-
-                  TimeoutSeconds is the duration before a Workflow time out is reached.
-                  A zero or nil value means no timeout.
+                  TimeoutSeconds is how long the Workflow may run before it fails. The time starts when the
+                  Workflow first acts, by running a Workflow Task's boot operations or by an Agent picking up a
+                  Task, and includes all boot operations and retries. Unset means no limit.
                 format: int64
+                minimum: 1
                 type: integer
               vars:
                 additionalProperties:
                   type: string
-                description: Vars are custom variables that can be filled with arbitrary
-                  key-value pairs.
+                description: |-
+                  Vars are values the Task can read in templates through .workflow, such as
+                  {{ .workflow.spec.vars.key }}.
                 type: object
+              volumes:
+                description: Volumes are added to the volumes of the Task's Actions.
+                items:
+                  description: "Volume is a specification for mounting a location
+                    on a Host into an Action container.\nVolumes take the form {SRC-VOLUME-NAME
+                    | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen specifying a
+                    VOLUME-NAME that does not exist it will be created for you.\nExamples:\n\nRead-only
+                    bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable
+                    volume name bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
+                    for additional details."
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
             type: object
+            x-kubernetes-validations:
+            - message: spec can't change after the Workflow is created; create a new
+                Workflow instead
+              rule: self == oldSelf && (!has(self.tasks) || self.tasks.map(t, t.name)
+                == oldSelf.tasks.map(t, t.name))
+            - message: tasks[].target.agentID must name an Agent in spec.agents
+              rule: '!has(self.tasks) || self.tasks.all(t, !has(t.target.agentID)
+                || (has(self.agents) && self.agents.exists(a, a.id == t.target.agentID)))'
           status:
             description: WorkflowStatus defines the observed state of a Workflow.
             properties:
-              bootOptions:
-                description: BootOptions holds the state of any boot options.
-                properties:
-                  allowNetboot:
-                    description: AllowNetboot holds the state of the controller's
-                      interactions with the netboot disabled field in a Hardware object.
-                    properties:
-                      toggledFalse:
-                        type: boolean
-                      toggledTrue:
-                        type: boolean
-                    type: object
-                  jobs:
-                    additionalProperties:
-                      description: JobStatus holds the state of a specific job.bmc.tinkerbell.org
-                        object created.
-                      properties:
-                        complete:
-                          description: Complete indicates whether the created job.bmc.tinkerbell.org
-                            has reported its conditions as complete.
-                          type: boolean
-                        existingJobDeleted:
-                          description: |-
-                            ExistingJobDeleted indicates whether any existing job.bmc.tinkerbell.org was deleted.
-                            The name of each job.bmc.tinkerbell.org object created by the controller is the same, so only one can exist at a time.
-                            Using the same name was chosen so that there is only ever 1 job.bmc.tinkerbell.org per Hardware/Machine.bmc.tinkerbell.org.
-                            This makes clean up easier and we dont just orphan jobs every time.
-                          type: boolean
-                        uid:
-                          description: |-
-                            UID is the UID of the job.bmc.tinkerbell.org object associated with this workflow.
-                            This is used to uniquely identify the job.bmc.tinkerbell.org object, as
-                            all objects for a specific Hardware/Machine.bmc.tinkerbell.org are created with the same name.
-                          type: string
-                      type: object
-                    description: Jobs holds the state of any job.bmc.tinkerbell.org
-                      objects created.
-                    type: object
-                type: object
               conditions:
-                description: Conditions are the latest available observations of an
-                  object's current state.
+                description: |-
+                  Conditions are the latest observations of the Workflow's state. The Succeeded condition
+                  summarizes it: Unknown while the Workflow is active, then True or False.
                 items:
-                  description: WorkflowCondition describes the current state of a
-                    Workflow condition.
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
                   properties:
-                    message:
-                      description: Message is a human readable message indicating
-                        details about last transition.
-                      type: string
-                    reason:
-                      description: Reason is a (brief) reason for the condition's
-                        last transition.
-                      type: string
-                    status:
-                      description: Status of the condition, one of True, False, Unknown.
-                      type: string
-                    time:
-                      description: Time when the condition was created.
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
                       format: date-time
                       type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
                     type:
-                      description: Type of condition.
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
                   required:
+                  - lastTransitionTime
+                  - message
+                  - reason
                   - status
                   - type
                   type: object
                 type: array
-                x-kubernetes-list-type: atomic
-              globalExecutionStop:
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              startTime:
                 description: |-
-                  GlobalExecutionStop represents the time when the Workflow should stop executing.
-                  After this time, if the Workflow has not completed it will be marked as timed out.
+                  StartTime is when the Workflow first acted, by running a Workflow Task's boot operations or by
+                  an Agent picking up a Task. The Workflow's timeout counts from it.
                 format: date-time
                 type: string
-              globalTimeout:
-                description: GlobalTimeout represents the max execution duration time.
-                format: int64
-                type: integer
-              metadata:
-                description: |-
-                  Metadata tracks where the Workflow is in its execution.
-                  It holds the current state of the Workflow as a whole,
-                  the current Task, and the current Action.
-                properties:
-                  action:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                  task:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                  workflow:
-                    description: Metadata tracks the state and timing of a single
-                      execution unit (Workflow, Task, or Action).
-                    properties:
-                      agentID:
-                        type: string
-                      endTime:
-                        format: date-time
-                        type: string
-                      executionDuration:
-                        type: string
-                      hardware:
-                        type: string
-                      id:
-                        description: |-
-                          UID is a type that holds unique ID values, including UUIDs.  Because we
-                          don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                          intent and helps make sure that UIDs and names do not get conflated.
-                        type: string
-                      name:
-                        type: string
-                      startTime:
-                        format: date-time
-                        type: string
-                      state:
-                        type: integer
-                    type: object
-                type: object
-              renderedTasks:
-                description: RenderedTasks are the Tasks to be run by this Workflow.
+              tasks:
+                description: Tasks are the observed states of the Workflow's Workflow
+                  Tasks.
                 items:
-                  description: |-
-                    TaskWithMetadata is a copy of TaskSpec with the addition of the ActionWithMetadata.
-                    Users don't need Metadata in the CRD Spec so we don't include it but we need
-                    it in the CRD Status.
+                  description: WorkflowTaskStatus is the observed state of a Workflow
+                    Task.
                   properties:
                     actions:
-                      description: Actions that the Task runs.
+                      description: |-
+                        Actions are the Actions of the Task after rendering, with the env and volumes of the Task,
+                        the Workflow and the Workflow Task merged in, and their observed states.
                       items:
-                        description: ActionWithMetadata
+                        description: ActionStatus is a rendered Action and its observed
+                          state.
                         properties:
-                          actionMetadata:
-                            description: Metadata tracks the state and timing of a
-                              single execution unit (Workflow, Task, or Action).
-                            properties:
-                              agentID:
-                                type: string
-                              endTime:
-                                format: date-time
-                                type: string
-                              executionDuration:
-                                type: string
-                              hardware:
-                                type: string
-                              id:
-                                description: |-
-                                  UID is a type that holds unique ID values, including UUIDs.  Because we
-                                  don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                                  intent and helps make sure that UIDs and names do not get conflated.
-                                type: string
-                              name:
-                                type: string
-                              startTime:
-                                format: date-time
-                                type: string
-                              state:
-                                type: integer
-                            type: object
                           args:
                             description: Args are a set of arguments to be passed
                               to the command executed by the container on launch.
@@ -679,12 +939,20 @@ spec:
                               default command/entrypoint is used.
                             pattern: ^(/[^/ ]*)+$
                             type: string
+                          endTime:
+                            description: EndTime is when the Action finished.
+                            format: date-time
+                            type: string
                           env:
                             additionalProperties:
                               type: string
                             description: Env defines environment variables that will
                               be available inside a container.
                             type: object
+                          id:
+                            description: ID uniquely identifies the Action across
+                              all Workflows.
+                            type: string
                           if:
                             description: |-
                               If determines whether the Action is executed. It is a string boolean:
@@ -694,7 +962,7 @@ spec:
                               so "True", "TRUE", "False", "FALSE" are all valid.
 
                               The value is typically a Go template that evaluates to the boolean, e.g.
-                              "{{ eq .hardware.spec.arch \"amd64\" }}". Templating runs before
+                              "{{ eq .hardware.spec.platform.arch \"x86_64\" }}". Templating runs before
                               the result is parsed, so the template output — not the raw field — is what
                               must resolve to true/false/"".
                             type: string
@@ -703,13 +971,25 @@ spec:
                               Image is an OCI image. Should generally be a fully qualified OCI image reference.
                               For example, quay.io/tinkerbell/actions/image2disk:v1.0.0 or docker.io/library/alpine:3.23
                             type: string
+                          message:
+                            description: Message is a human readable explanation of
+                              the Action's State.
+                            type: string
                           name:
                             description: Name is a human readable name for the Action.
+                              It must be unique among the Task's Actions.
+                            minLength: 1
                             type: string
                           namespaces:
                             description: Namespaces defines the Linux namespaces with
                               which the container should configured.
                             properties:
+                              ipc:
+                                description: IPC defines the IPC namespace.
+                                type: string
+                              mount:
+                                description: Mount defines the mount namespace.
+                                type: string
                               network:
                                 description: Network defines the network namespace.
                                 type: string
@@ -717,18 +997,41 @@ spec:
                                 description: PID defines the PID namespace
                                 type: string
                             type: object
+                          privilegedModeDisabled:
+                            description: |-
+                              PrivilegedModeDisabled indicates whether the Action should run in privileged mode or not.
+                              default is false, meaning privileged mode is enabled by default.
+                            type: boolean
+                          reason:
+                            description: Reason is a CamelCase word for why the Action
+                              is in its State, such as TimedOut.
+                            type: string
                           retries:
                             description: |-
                               Retries is the number of times the Action should be run until completed successfully.
                               Zero value means no retries.
+                            format: int32
                             minimum: 0
                             type: integer
+                          startTime:
+                            description: StartTime is when the Action started. Its
+                              timeout counts from it.
+                            format: date-time
+                            type: string
+                          state:
+                            description: State is where the Action is in its run.
+                            enum:
+                            - Pending
+                            - Running
+                            - Succeeded
+                            - Failed
+                            type: string
                           timeoutSeconds:
                             description: |-
-                              TimeoutSeconds is the total number of seconds the Action is allowed to run without completing
-                              before marking it as timed out.
-                              This includes all retries.
+                              TimeoutSeconds is how long the Action may run before it fails, including all retries.
+                              Unset means no limit.
                             format: int64
+                            minimum: 1
                             type: integer
                           volumes:
                             description: Volumes defines the volumes that will be
@@ -750,62 +1053,103 @@ spec:
                         - name
                         type: object
                       type: array
-                    env:
-                      additionalProperties:
-                        type: string
-                      description: Env variables here are added to all Actions in
-                        the Task.
-                      type: object
-                    name:
-                      description: Name is a human readable name for the Task.
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    agentID:
+                      description: AgentID is the ID of the Agent that runs the Workflow
+                        Task's Task.
                       type: string
-                    taskMetadata:
-                      description: Metadata tracks the state and timing of a single
-                        execution unit (Workflow, Task, or Action).
+                    boot:
+                      description: Boot is the observed state of the Workflow Task's
+                        boot operations.
                       properties:
-                        agentID:
-                          type: string
-                        endTime:
-                          format: date-time
-                          type: string
-                        executionDuration:
-                          type: string
-                        hardware:
-                          type: string
-                        id:
+                        jobs:
+                          additionalProperties:
+                            description: JobStatus holds the state of a specific job.bmc.tinkerbell.org
+                              object created.
+                            properties:
+                              complete:
+                                description: Complete indicates whether the created
+                                  job.bmc.tinkerbell.org has reported its conditions
+                                  as complete.
+                                type: boolean
+                              existingJobDeleted:
+                                description: |-
+                                  ExistingJobDeleted indicates whether any existing job.bmc.tinkerbell.org was deleted.
+                                  The name of each job.bmc.tinkerbell.org object created by the controller is the same, so only one can exist at a time.
+                                  Using the same name was chosen so that there is only ever 1 job.bmc.tinkerbell.org per Hardware/Machine.bmc.tinkerbell.org.
+                                  This makes clean up easier and we dont just orphan jobs every time.
+                                type: boolean
+                              uid:
+                                description: |-
+                                  UID is the UID of the job.bmc.tinkerbell.org object associated with this workflow.
+                                  This is used to uniquely identify the job.bmc.tinkerbell.org object, as
+                                  all objects for a specific Hardware/Machine.bmc.tinkerbell.org are created with the same name.
+                                type: string
+                            type: object
+                          description: Jobs are the job.bmc.tinkerbell.org objects
+                            the Workflow created to boot the Hardware, by name.
+                          type: object
+                        netbootDisabledTime:
                           description: |-
-                            UID is a type that holds unique ID values, including UUIDs.  Because we
-                            don't ONLY use UUIDs, this is an alias to string.  Being a type captures
-                            intent and helps make sure that UIDs and names do not get conflated.
-                          type: string
-                        name:
-                          type: string
-                        startTime:
+                            NetbootDisabledTime is when the Workflow disabled netboot on the Hardware again, after the
+                            Task succeeded.
                           format: date-time
                           type: string
-                        state:
-                          type: integer
+                        netbootEnabledTime:
+                          description: |-
+                            NetbootEnabledTime is when the Workflow enabled netboot on the Hardware, under the
+                            EnabledDuringTask netboot policy.
+                          format: date-time
+                          type: string
                       type: object
-                    volumes:
-                      description: Volumes defined here are added to all Actions in
-                        the Task.
-                      items:
-                        description: "Volume is a specification for mounting a location
-                          on a Host into an Action container.\nVolumes take the form
-                          {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
-                          specifying a VOLUME-NAME that does not exist it will be
-                          created for you.\nExamples:\n\nRead-only bind mount bound
-                          to /data\n\n\t/etc/data:/data:ro\n\nWritable volume name
-                          bound to /data\n\n\tshared_volume:/data\n\nSee https://docs.docker.com/storage/volumes/
-                          for additional details."
-                        type: string
-                      type: array
+                    endTime:
+                      description: EndTime is when the Workflow Task finished.
+                      format: date-time
+                      type: string
+                    id:
+                      description: ID uniquely identifies the Workflow Task across
+                        all Workflows.
+                      type: string
+                    message:
+                      description: Message is a human readable explanation of the
+                        Workflow Task's State.
+                      type: string
+                    name:
+                      description: Name is the name of the Workflow Task in spec.tasks.
+                      type: string
+                    reason:
+                      description: Reason is a CamelCase word for why the Workflow
+                        Task is in its State, such as TimedOut.
+                      type: string
+                    startTime:
+                      description: StartTime is when the Workflow Task started. Its
+                        timeout counts from it.
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is where the Workflow Task is in its run.
+                      enum:
+                      - Pending
+                      - Preparing
+                      - WaitingForAgent
+                      - Running
+                      - Finishing
+                      - Succeeded
+                      - Failed
+                      type: string
                   required:
-                  - actions
                   - name
                   type: object
+                maxItems: 32
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

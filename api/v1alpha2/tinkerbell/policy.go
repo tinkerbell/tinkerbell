@@ -31,90 +31,202 @@ type PolicyList struct {
 
 // PolicySpec defines the desired state of all Policies.
 type PolicySpec struct {
-	// Rules defines the different types of rules that are applied for a Policy.
-	Rules Rules `json:"rules,omitempty"`
+	// WorkflowAutoCreation defines rules for creating a Workflow from an eligible match.
+	// +optional
+	WorkflowAutoCreation *WorkflowAutoCreationRules `json:"workflowAutoCreation,omitempty"`
+
+	// ReferenceAccess defines rules for allowing or denying access to references.
+	// +optional
+	ReferenceAccess *ReferenceAccessRules `json:"referenceAccess,omitempty"`
 }
 
-// Rules defines the different types of rules that are applied for a Policy.
-type Rules struct {
-	// WorkflowAutoCreation defines rules for automatically creating Workflows based on Agent attributes.
-	// Multiple rules in this array are combined with OR logic (any rule can match).
-	// Within each rule, fields are combined with AND logic (all specified fields must match).
-	// If any rule matches, the corresponding Workflow will be created.
-	// +optional
-	WorkflowAutoCreation []WorkflowRule `json:"workflowAutoCreation,omitempty"`
-
-	// ReferenceAccess defines rules for granting access to References based on object pattern matching.
-	ReferenceAccess *ReferenceRules `json:"referenceAccess,omitempty"`
+// WorkflowAutoCreationRules contains rules that can create Workflows from Agent attributes.
+type WorkflowAutoCreationRules struct {
+	// Rules contains the named Workflow auto-creation rules.
+	// +required
+	// +listType=map
+	// +listMapKey=name
+	Rules []WorkflowRule `json:"rules"`
 }
 
-type ReferenceRules struct {
-	// Hardware defines rules for granting Hardware objects access to References.
-	// Multiple rules in this array are combined with OR logic (any rule can match).
-	// Within each rule, fields are combined with AND logic (all specified fields must match).
-	// If any rule matches, the Hardware templating will have access to the Reference object(s) through the corresponding Hardware object.
-	// +optional
-	Hardware *RuleLists `json:"hardware,omitempty"`
-
-	// Task defines rules for granting Task objects access to References.
-	// Multiple rules in this array are combined with OR logic (any rule can match).
-	// Within each rule, fields are combined with AND logic (all specified fields must match).
-	// If any rule matches, the Task templating will have access to the Reference object(s) through the corresponding Task object.
-	// +optional
-	Task *RuleLists `json:"task,omitempty"`
-
-	// Workflow defines rules for granting Workflow objects access to References.
-	// Multiple rules in this array are combined with OR logic (any rule can match).
-	// Within each rule, fields are combined with AND logic (all specified fields must match).
-	// If any rule matches, the Workflow templating will have access to the Reference object(s) through the corresponding Workflow object.
-	// +optional
-	Workflow *RuleLists `json:"workflow,omitempty"`
-}
-
-type RuleLists struct {
-	// AllowRules represents a set of AccessRules that are explicitly allowed.
-	// +optional
-	Allow AllowRules `json:"allow,omitempty"`
-	// DenyRules represents a set of AccessRules that are explicitly denied.
-	// +optional
-	Deny DenyRules `json:"deny,omitempty"`
-}
-
-// AllowRules represents a set of AccessRules that are explicitly allowed.
-type AllowRules []AccessRule
-
-// DenyRules represents a set of AccessRules that are explicitly denied.
-type DenyRules []AccessRule
-
-// WorkflowRule defines the Rules, options, and Workflow to be created on rules match.
+// WorkflowRule defines a rule for creating a Workflow from matching Agent attributes.
 type WorkflowRule struct {
-	// Rules is a list of Quamina patterns used to match against the attributes of an Agent.
-	// See https://github.com/timbray/quamina/blob/main/PATTERNS.md for more information on the required format.
-	// Multiple rules in this array are combined with OR logic (any rule can match).
-	// Within each rule, fields are combined with AND logic (all specified fields must match).
-	// If any rule matches, the corresponding Workflow will be created.
-	Rules []AgentAttributes `json:"rules,omitempty"`
+	// Name identifies the rule within this Policy.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
 
-	// Config holds the configuration used to create the Workflow when a rule matches.
-	Config WorkflowConfig `json:"config,omitempty"`
+	// AttributesPattern is a complete Quamina pattern matched against the Agent Attributes record.
+	// It has object shape; paths address Attributes directly. Native Quamina fields combine with AND
+	// and leaf alternatives combine with OR. This field is structurally preserved and not compiled
+	// until consumed. Attribute-path correctness and Quamina operator validity are outside CRD validation.
+	// +required
+	AttributesPattern AttributesPattern `json:"attributesPattern"`
+
+	// Config is used to create one Workflow when this rule wins selection.
+	// +required
+	Config WorkflowConfig `json:"config"`
+
+	// Priority determines which eligible rule wins. Omitted means zero, and higher values win.
+	// Selection among equal priorities uses namespace, Policy name, and rule name in ascending order.
+	// Selection depends only on priority and those identity fields. The winner creates one Workflow
+	// from Config in the Policy's namespace; no match creates nothing. This field is optional and
+	// has no API-server default.
+	// +optional
+	Priority int32 `json:"priority,omitempty"`
 }
 
-// WorkflowConfig defines the Workflow to be created when a rule matches.
-type WorkflowConfig struct {
-	// Namespace is the namespace in which the Workflow will be created.
-	Namespace string `json:"namespace,omitempty"`
+// AttributesPattern is a Quamina pattern matched against an Agent's Attributes.
+// Field names follow Attributes, but a list in Attributes is written as an object,
+// because a pattern field matches when any element of the list matches. For example,
+// {"networkInterfaces": {"ports": {"mac": [{"wildcard": "*"}]}}} matches any Agent with a MAC address.
+// Field names aren't validated; a misspelled field never matches.
+//
+// +kubebuilder:validation:Type=object
+// +kubebuilder:pruning:PreserveUnknownFields
+type AttributesPattern apiextensionsv1.JSON
 
+// MarshalJSON returns the JSON that p holds.
+func (p AttributesPattern) MarshalJSON() ([]byte, error) {
+	return apiextensionsv1.JSON(p).MarshalJSON()
+}
+
+// UnmarshalJSON sets p to hold data.
+func (p *AttributesPattern) UnmarshalJSON(data []byte) error {
+	return (*apiextensionsv1.JSON)(p).UnmarshalJSON(data)
+}
+
+// ReferenceAccessRules contains rules that decide access to Kubernetes objects referenced by Tinkerbell objects.
+// Future consumers evaluate rules for the source kind across all Policies in the source object's namespace.
+// Both source and reference matches must succeed. Any matching Deny denies access; otherwise any
+// matching Allow allows access; otherwise access is denied. Rule order and priority have no meaning.
+// If required metadata cannot be obtained or evaluation or Quamina compilation fails, withhold the
+// reference and return a resolution error. An error is indeterminate, not a nonmatch.
+type ReferenceAccessRules struct {
+	// Rules contains the named reference-access rules.
+	// +required
+	// +listType=map
+	// +listMapKey=name
+	Rules []ReferenceAccessRule `json:"rules"`
+}
+
+// ReferenceAccessRule defines whether a source object may access a referenced Kubernetes object.
+type ReferenceAccessRule struct {
+	// Name identifies the rule within this Policy.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
+
+	// Effect determines whether a matching rule allows or denies access.
+	// +kubebuilder:validation:Enum=Allow;Deny
+	// +required
+	Effect Effect `json:"effect"`
+
+	// Source identifies the kind and metadata match for the object making the reference.
+	// +required
+	Source ReferenceSource `json:"source"`
+
+	// Reference identifies the referenced Kubernetes resource and metadata match.
+	// +required
+	Reference ReferenceMatcher `json:"reference"`
+}
+
+// Effect determines the decision of a reference-access rule.
+// +kubebuilder:validation:Enum=Allow;Deny
+type Effect string
+
+const (
+	// EffectAllow allows access when the rule matches.
+	EffectAllow Effect = "Allow"
+	// EffectDeny denies access when the rule matches.
+	EffectDeny Effect = "Deny"
+)
+
+// ReferenceSource identifies the kind of object making a reference and its metadata matcher.
+type ReferenceSource struct {
+	// Kind identifies the source object kind.
+	// +kubebuilder:validation:Enum=Hardware;Task;Workflow
+	// +required
+	Kind SourceKind `json:"kind"`
+
+	// Match matches the source object's metadata.
+	// +required
+	Match Matcher `json:"match"`
+}
+
+// SourceKind identifies a kind of Tinkerbell object that may make a reference.
+// +kubebuilder:validation:Enum=Hardware;Task;Workflow
+type SourceKind string
+
+const (
+	// SourceKindHardware identifies a Hardware source.
+	SourceKindHardware SourceKind = "Hardware"
+	// SourceKindTask identifies a Task source.
+	SourceKindTask SourceKind = "Task"
+	// SourceKindWorkflow identifies a Workflow source.
+	SourceKindWorkflow SourceKind = "Workflow"
+)
+
+// ReferenceMatcher identifies a Kubernetes resource and matches the referenced object's metadata.
+type ReferenceMatcher struct {
+	// Group is the Kubernetes API group. Omitted or empty means the core API group.
+	// +optional
+	Group string `json:"group,omitempty"`
+
+	// Version is the exact Kubernetes API version.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Version string `json:"version"`
+
+	// Resource is the exact plural Kubernetes resource name.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Resource string `json:"resource"`
+
+	// Match matches the referenced object's metadata.
+	// +required
+	Match Matcher `json:"match"`
+}
+
+// Matcher matches object metadata by name and/or labels.
+// Both supplied fields combine with AND. Name alternatives combine with OR.
+// The label selector uses Kubernetes selector semantics.
+//
+// +kubebuilder:validation:MinProperties=1
+type Matcher struct {
+	// NamePattern is an optional nonempty array of Quamina field-value alternatives.
+	// It is a partial field pattern; consumers wrap it in an object with the name field before
+	// compilation. Literal strings and Quamina operator objects may be mixed. The array shape and
+	// JSON values are preserved; name-path and Quamina compilation are consumer responsibilities.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	NamePattern FieldPattern `json:"namePattern,omitempty"`
+
+	// LabelSelector uses Kubernetes label-selector semantics. An explicit empty selector matches
+	// every object within the rule's kind, resource, and namespace scope.
+	// +optional
+	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+}
+
+// WorkflowConfig defines the Workflow to be created, in the Policy's namespace, when a rule matches.
+type WorkflowConfig struct {
 	// AddAttributes indicates if the Agent attributes should be added as an Annotation in the created Workflow.
 	// +optional
 	AddAttributes bool `json:"addAttributes,omitempty"`
 
-	// Disabled indicates whether the Workflow will be enabled or not when created.
+	// Disabled, when true, creates the Workflow with the tinkerbell.org/disabled annotation, so it
+	// doesn't start until the annotation is removed. Unset is equivalent to false.
 	// +optional
 	Disabled *bool `json:"disabled,omitempty"`
 
-	// Globals holds any additional configuration values that will be applied to all Tasks in the created Workflow.
-	// This maps to WorkflowSpec.Globals.
-	Globals *Extra `json:"globals,omitempty"`
+	// TaskInputs here apply to every Task in the created Workflow.
+	// They map to the WorkflowSpec's TaskInputs.
+	TaskInputs `json:",inline"`
 
 	// References are dynamic and defined by the user.
 	// These will be available to use in Actions as template dot notation.
@@ -124,7 +236,6 @@ type WorkflowConfig struct {
 	// References:
 	//   config:
 	//     name: my-config
-	//     namespace: tinkerbell
 	//     resource: configmaps
 	//     version: v1
 	//
@@ -135,91 +246,41 @@ type WorkflowConfig struct {
 	// +optional
 	References map[string]Reference `json:"references,omitempty"`
 
-	// TimeoutSeconds is the duration in seconds before the Workflow times out.
+	// TimeoutSeconds is how long the created Workflow may run before it fails.
+	// It maps to WorkflowSpec.TimeoutSeconds.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// Tasks defines the Tasks created in the Workflow.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
 	Tasks []WorkflowTaskConfig `json:"tasks,omitempty"`
 }
 
-// WorkflowTaskConfig defines a Task entry for auto-created Workflows.
+// WorkflowTaskConfig defines a Workflow Task for auto-created Workflows.
 type WorkflowTaskConfig struct {
-	// Extra configuration that is applied to this specific Task.
-	// +optional
-	Extra *Extra `json:"extra,omitempty"`
+	// Name identifies the Workflow Task within the created Workflow. It must be unique among the Workflow's Tasks.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +required
+	Name string `json:"name"`
 
-	// TimeoutSeconds is the duration before a Task time out is reached.
-	// A zero or nil value means no timeout.
+	// TaskInputs here apply only to this Workflow Task.
+	// They map to the WorkflowTask's TaskInputs.
+	TaskInputs `json:",inline"`
+
+	// TimeoutSeconds is how long this Workflow Task may run before it fails.
+	// It maps to WorkflowTask.TimeoutSeconds.
+	// +kubebuilder:validation:Minimum=1
 	// +optional
 	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
 
 	// TaskRef is the Task to run.
-	TaskRef SimpleReference `json:"taskRef,omitempty"`
-}
-
-// AccessRule represents a Quamina pattern for matching reference access events.
-// Multiple fields within a single rule are combined with AND logic.
-// Use an array of AccessRule to combine multiple rules with OR logic.
-//
-// +kubebuilder:validation:XValidation:rule="has(self.source) || has(self.reference)",message="at least one of source or reference must be specified"
-type AccessRule struct {
-	// Source matches the object making the reference.
-	// +optional
-	Source *SourcePattern `json:"source,omitempty"`
-
-	// Reference matches the object being referenced.
-	// +optional
-	Reference *ReferencePattern `json:"reference,omitempty"`
-}
-
-// SourcePattern matches attributes of the source Hardware object.
-//
-// +kubebuilder:validation:MinProperties=1
-type SourcePattern struct {
-	// Name matches the name of the object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Name FieldPattern `json:"name,omitempty"`
-
-	// Namespace matches the namespace of the object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Namespace FieldPattern `json:"namespace,omitempty"`
-
-	// Labels matches labels of the object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Labels FieldPattern `json:"labels,omitempty"`
-}
-
-// ReferencePattern matches attributes of the referenced Kubernetes object.
-//
-// +kubebuilder:validation:MinProperties=1
-type ReferencePattern struct {
-	// Name matches the name of the referenced object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Name FieldPattern `json:"name,omitempty"`
-
-	// Namespace matches the namespace of the referenced object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Namespace FieldPattern `json:"namespace,omitempty"`
-
-	// Group matches the API group of the referenced object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Group FieldPattern `json:"group,omitempty"`
-
-	// Version matches the API version of the referenced object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Version FieldPattern `json:"version,omitempty"`
-
-	// Resource matches the resource type (plural) of the referenced object.
-	// Multiple values are combined with OR logic.
-	// +optional
-	Resource FieldPattern `json:"resource,omitempty"`
+	// +required
+	TaskRef SimpleReference `json:"taskRef"`
 }
 
 // PatternValue can hold a string, number, or boolean for exact matching.
@@ -234,6 +295,16 @@ type ReferencePattern struct {
 // +kubebuilder:pruning:PreserveUnknownFields
 // +kubebuilder:validation:XPreserveUnknownFields
 type PatternValue apiextensionsv1.JSON
+
+// MarshalJSON returns the JSON that v holds.
+func (v PatternValue) MarshalJSON() ([]byte, error) {
+	return apiextensionsv1.JSON(v).MarshalJSON()
+}
+
+// UnmarshalJSON sets v to hold data.
+func (v *PatternValue) UnmarshalJSON(data []byte) error {
+	return (*apiextensionsv1.JSON)(v).UnmarshalJSON(data)
+}
 
 // FieldPattern represents all possible pattern values for a single field.
 // Multiple values in the array are combined with OR logic (any value can match).

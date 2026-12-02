@@ -4,63 +4,79 @@ kind: Hardware
 metadata:
   name: example
   namespace: tinkerbell
-  annotations:
-    tinkerbell.org/disabled: "hardware is under maintenance"
 spec:
-  agentID: "1234"
-  arch: "x86_64"
-  auto:
-    enrollmentEnabled: false
+  agent:
+    authentication:
+      tpm:
+        ekPublicKeyHash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" # SHA-256, lowercase hex
+      wireguard:
+        publicKey: "q4Hc8Q2rG0b1m9q2Wc7gB2sGq0bR3iX9Uo8nKp1vT0E=" # base64
+    id: "1234"
   bmc:
-    bootMode: "UEFI"
-    connection:
-      host: 0.0.0.0
-      credentialsRef:
-        name: bm-cred
-        namespace: tinkerbell
-      insecureTLS: false
-      #providerOptions:
-      #  preferredOrder:
-      #    - "redfish"
-      #    - "ipmitool"
-      #  redfish:
-      #    port: 443
-      #    useBasicAuth: false
-      #    systemName: "System.Embedded.1"
-      #  ipmitool:
-      #    port: 623
-      #    cipherSuite: "3"
-      #  intelAMT:
-      #    port: 16992
-      #    hostScheme: "http"
-      #  rpc:
-      #    consumerURL: "https://rpc-consumer.example.com"
-      #    logNotificationsDisabled: false
-      #    request:
-      #      httpContentType: "application/json"
-      #      httpMethod: "POST"
-      #      staticHeaders:
-      #        X-Custom-Header:
-      #          - "custom-value"
-      #      timestampFormat: "2006-01-02T15:04:05Z07:00"
-      #      timestampHeader: "X-BMCLIB-Timestamp"
-      #    signature:
-      #      headerName: "X-BMCLIB-Signature"
-      #      appendAlgoToHeaderDisabled: false
-      #      includedPayloadHeaders:
-      #        - "X-BMCLIB-Timestamp"
-      #    hmac:
-      #      prefixSigDisabled: false
-      #      secrets:
-      #        sha256:
-      #          - name: "hmac-secret"
-      #            namespace: "tinkerbell"
-      #    experimental:
-      #      customRequestPayload: '{"custom": "payload"}'
-      #      dotPath: "object.data.body"
+    host: 0.0.0.0
+    credentialsSecretRef:
+      name: bm-cred
+      #usernameKey: user # unset: username
+      #passwordKey: pass # unset: password
+    jobs:
+      disabled: false # Set to true to disable Job execution
+    tls:
+      caBundleConfigMapRef:
+        name: bmc-ca
+        key: ca.crt
+      #verificationDisabled: true # can't be combined with caBundleConfigMapRef
+    providerSelection: # unset: every provider, in bmclib's default order
+      policy: "Prefer" # Prefer: these first, then the rest. Only: only these.
+      providers:
+        - "Redfish"
+        - "IPMITool"
+    providerOptions:
+      homeAssistant:
+        switchEntityID: "switch.server_rack_outlet_1"
+        powerOperationDelaySeconds: 5
+      redfish:
+        port: 443
+        useBasicAuth: false
+        systemName: "System.Embedded.1"
+        etagMatchDisabled: false
+      ipmiTool:
+        port: 623
+        cipherSuite: "3"
+      intelAMT:
+        port: 16992
+        hostScheme: "http"
+      rpc:
+        consumerURL: "https://rpc-consumer.example.com"
+        logNotificationsDisabled: false
+        request:
+          httpContentType: "application/json"
+          httpMethod: "POST"
+          staticHeaders:
+            X-Custom-Header:
+              - "custom-value"
+          timestampFormat: "2006-01-02T15:04:05Z07:00"
+          timestampHeader: "X-BMCLIB-Timestamp"
+        signature:
+          headerName: "X-BMCLIB-Signature"
+          appendAlgorithmToHeaderDisabled: false
+          includedPayloadHeaders:
+            - "X-BMCLIB-Timestamp"
+        hmac:
+          algorithmPrefixDisabled: false
+          secretRefs:
+            sha256:
+              - name: "hmac-secret"
+                key: "current"
+        experimental:
+          customRequestPayload: '{"custom": "payload"}'
+          dotPath: "object.data.body"
+    serialConsole:
+      authorizedKeys:
+        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... operator@example.com"
+    virtualMediaDevice: "USBCDROM" # CDROM, USBCDROM, USB. Unset: CDROM
   instance:
     lookupID: "a8f3e2b1-9c4d-4e5f-b6a7-8d9e0f1a2b3c"
-    metadata: |
+    metaData: |
       instance-id: iid-local01
       local-hostname: my-nocloud-vm
       hostname: my-nocloud-vm
@@ -71,42 +87,32 @@ spec:
         ethernets:
           eth0:
             addresses:
-              - {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}/{{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.prefix }}
+              - {{ (index .hardware.spec.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.address }}/{{ (index .hardware.spec.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.prefix }}
             routes:
               - to: default
-                via: {{ (index .hardware.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.gateway }}
+                via: {{ (index .hardware.spec.networkInterfaces "52:54:00:41:05:c6").ipam.ipv4.gateway }}
             nameservers:
               addresses:
                 - 8.8.8.8
                 - 8.8.4.4
             dhcp4: false
-    osie:
-      initrdURL: "http://192.168.3.4:8080/my-custominitrd"
-      isoURL: "https://github.com/tinkerbell/hook/releases/download/v0.11.1/hook-latest-lts-x86_64-efi-initrd.iso"
-      kernelParams:
-        - "console=ttyS2"
-      kernelURL: "http://192.168.3.4:8080/my-custom-vmlinuz"
-    sshKeys:
-      - "ssh-rsa AAAAB3NzaC1yc2E..."
-    userdata: |
+    userData: |
       #cloud-config
       users:
         - name: clouduser
           sudo: ALL=(ALL) NOPASSWD:ALL
           ssh_authorized_keys:
-            - {{ .hardware.instance.sshKeys[0] }}
+            - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... clouduser@example.com
       
       write_files:
         - path: /etc/docker/certs.d/registry.example.com/ca.crt
           permissions: '0644'
           content: |
-            {{ .references.registryCert.data.ca\.crt | b64dec | nindent 12 }}
+            {{ index .references.registryCert.data "ca.crt" | b64dec | nindent 12 }}
       runcmd:
-        - echo "Hello from cloud-init!" > /home/clouduser/greeting.txt
+        - echo "{{ .hardware.spec.vars.greeting }}" > /home/clouduser/greeting.txt
         - apt update
-    vars:
-      exampleVar: "exampleValue"
-    vendordata: |
+    vendorData: |
       #cloud-config
       vendor_data:
         enabled: true
@@ -128,56 +134,59 @@ spec:
       dhcp:
         ipv4:
           disabled: false
-          bootFileName: "ztp.json"
-          classlessStaticRoutes:
-            - destinationDescriptor: "192.168.1.0/24"
-              router: "192.168.1.254"
-          domainName: "tinkerbell.org"
-          domainSearchList:
-            - "tinkerbell.org"
-            - "example.com"
-          hostname: "example"
           leaseTimeSeconds: 86400
-          nameservers:
-            - "1.1.1.1"
-          ntpServers:
-            - "pool.ntp.org"
-            - "204.197.163.71"
-          tftpServerName: "192.168.2.2"
-          vlanID: "110"
         ipv6:
           disabled: false
-          nameservers:
-            - "2001:4860:4860::8888"
-            - "2001:4860:4860::8844"
-          domainSearchList:
-            - "tinkerbell.org"
-          ntpServers:
-            - "2001:db8::123"
-          informationRefreshTime: 86400
-          preferredLifetime: 3600
-          validLifetime: 7200
-          bootFileURL: "tftp://[2001:db8::1]/bootx64.efi"
-          bootFileParams:
-            - "root=/dev/sda1"
+          informationRefreshTimeSeconds: 86400
+          preferredLifetimeSeconds: 3600
+          validLifetimeSeconds: 7200
       ipam:
+        hostname: "example"
+        vlanID: 110
         ipv4:
           address: "192.168.1.100"
           gateway: "192.168.1.1"
-          prefix: "24"
+          prefix: 24
+          nameservers:
+            - "1.1.1.1"
+          ntpServers:
+            - "204.197.163.71"
+          domainSearchList:
+            - "tinkerbell.org"
+            - "example.com"
+          classlessStaticRoutes:
+            - destinationDescriptor: "192.168.1.0/24"
+              router: "192.168.1.254"
         ipv6:
-          address: "2001:db8:1:1::"
+          address: "2001:db8:1:1::100"
           gateway: "fe80::1"
-          prefix: "64"
+          prefix: 64
+          nameservers:
+            - "2001:4860:4860::8888"
+            - "2001:4860:4860::8844"
+          ntpServers:
+            - "2001:db8::123"
+          domainSearchList:
+            - "tinkerbell.org"
+          classlessStaticRoutes:
+            - destinationDescriptor: "2001:db8:2::/64"
+              router: "2001:db8:1:1::1"
       netboot:
         disabled: false
+        ipv4:
+          bootFileName: "ztp.json"
+          tftpServerName: "192.168.2.2"
+        ipv6:
+          bootFileURL: "tftp://[2001:db8::1]/bootx64.efi"
+          bootFileParams:
+            - "root=/dev/sda1"
         ipxe:
           binary: "snp-x86_64.efi"
           script: |
             #!ipxe
             dhcp
             chain --autofree https://boot.netboot.xyz
-          # url: "https://boot.netboot.xyz"
+          #url: "https://boot.netboot.xyz"
         pxelinux:
           config: |
             DEFAULT linux
@@ -185,7 +194,7 @@ spec:
               KERNEL http://example.com/vmlinuz
               APPEND initrd=http://example.com/initrd.img console=ttyS2
         rpi:
-          serialNum: "9ffefdef"
+          serialNumber: "a1b2c3d4"
           configTxt: |
             sha256=0
             uart_2ndstage=1
@@ -208,12 +217,29 @@ spec:
             [all]
             hdmi_safe=1
           firmwarePath: "captain-armbian-rpi/firmware-rpi"
+  osie:
+    files:
+      - contents: '{"bond0": {"interfaces": ["eth0", "eth1"]}}'
+        mode: "0644"
+        path: network/config.json
+    initrdURL: "http://192.168.3.4:8080/my-custominitrd"
+    isoURL: "https://github.com/tinkerbell/captain/releases/download/v0.1.0/captainos-trixie-full-x86_64.iso"
+    kernelParams:
+      - "console=ttyS2"
+    kernelURL: "http://192.168.3.4:8080/my-custom-vmlinuz"
+  platform:
+    arch: "x86_64" # x86_64, amd64, aarch64, arm64. Unset: x86_64
+    firmware: "UEFI" # UEFI, BIOS. BIOS requires x86_64 or amd64. Unset: UEFI
   references:
     "registryCert":
       group: ""
       name: "registry-ca-cert"
-      namespace: "tinkerbell"
       resource: "secrets"
       version: "v1"
   storageDevices:
     - name: "/dev/sda"
+  vars:
+    greeting: "Hello from Tinkerbell!"
+  workflows:
+    disabled: false # true: no Workflow can use this Hardware, including boot-only Workflow Tasks
+    enrollmentEnabled: false # true: auto enrollment can create Workflows for this Hardware
