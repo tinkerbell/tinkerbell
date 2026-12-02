@@ -13,11 +13,11 @@ func TestPatternsRoundTripJSON(t *testing.T) {
 		v  any
 	}{
 		"attributes patterns": {
-			in: `[{"networkInterfaces":{"ports":{"mac":[{"wildcard":"*"}]}}}]`,
-			v:  &[]tinkerbell.AttributesPattern{},
+			in: `{"networkInterfaces":{"ports":{"mac":[{"wildcard":"*"}]}},"gpuDevices":[{"vendor":"acme","count":2,"enabled":true,"optional":null,"escape":"line\nbreak"}]}`,
+			v:  &tinkerbell.AttributesPattern{},
 		},
 		"pattern values": {
-			in: `["machine1",123,true,{"prefix":"web-"}]`,
+			in: `["machine1",123,true,null,"escaped\nvalue",{"prefix":"web-"},{"unknownOperator":["one",2,false]}]`,
 			v:  &tinkerbell.FieldPattern{},
 		},
 	}

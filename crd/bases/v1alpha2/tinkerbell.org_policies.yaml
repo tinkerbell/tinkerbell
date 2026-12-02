@@ -46,790 +46,248 @@ spec:
           spec:
             description: PolicySpec defines the desired state of all Policies.
             properties:
-              rules:
-                description: Rules defines the different types of rules that are applied
-                  for a Policy.
+              referenceAccess:
+                description: ReferenceAccess defines rules for allowing or denying
+                  access to references.
                 properties:
-                  referenceAccess:
-                    description: ReferenceAccess defines rules for granting access
-                      to References based on object pattern matching.
-                    properties:
-                      hardware:
-                        description: |-
-                          Hardware defines rules for granting Hardware objects access to References.
-                          Multiple rules in this array are combined with OR logic (any rule can match).
-                          Within each rule, fields are combined with AND logic (all specified fields must match).
-                          If any rule matches, the Hardware templating will have access to the Reference object(s) through the corresponding Hardware object.
-                        properties:
-                          allow:
-                            description: AllowRules represents a set of AccessRules
-                              that are explicitly allowed.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                          deny:
-                            description: DenyRules represents a set of AccessRules
-                              that are explicitly denied.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                        type: object
-                      task:
-                        description: |-
-                          Task defines rules for granting Task objects access to References.
-                          Multiple rules in this array are combined with OR logic (any rule can match).
-                          Within each rule, fields are combined with AND logic (all specified fields must match).
-                          If any rule matches, the Task templating will have access to the Reference object(s) through the corresponding Task object.
-                        properties:
-                          allow:
-                            description: AllowRules represents a set of AccessRules
-                              that are explicitly allowed.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                          deny:
-                            description: DenyRules represents a set of AccessRules
-                              that are explicitly denied.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                        type: object
-                      workflow:
-                        description: |-
-                          Workflow defines rules for granting Workflow objects access to References.
-                          Multiple rules in this array are combined with OR logic (any rule can match).
-                          Within each rule, fields are combined with AND logic (all specified fields must match).
-                          If any rule matches, the Workflow templating will have access to the Reference object(s) through the corresponding Workflow object.
-                        properties:
-                          allow:
-                            description: AllowRules represents a set of AccessRules
-                              that are explicitly allowed.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                          deny:
-                            description: DenyRules represents a set of AccessRules
-                              that are explicitly denied.
-                            items:
-                              description: |-
-                                AccessRule represents a Quamina pattern for matching reference access events.
-                                Multiple fields within a single rule are combined with AND logic.
-                                Use an array of AccessRule to combine multiple rules with OR logic.
-                              properties:
-                                reference:
-                                  description: Reference matches the object being
-                                    referenced.
-                                  minProperties: 1
-                                  properties:
-                                    group:
-                                      description: |-
-                                        Group matches the API group of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    resource:
-                                      description: |-
-                                        Resource matches the resource type (plural) of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    version:
-                                      description: |-
-                                        Version matches the API version of the referenced object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                                source:
-                                  description: Source matches the object making the
-                                    reference.
-                                  minProperties: 1
-                                  properties:
-                                    labels:
-                                      description: |-
-                                        Labels matches labels of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                    name:
-                                      description: |-
-                                        Name matches the name of the object.
-                                        Multiple values are combined with OR logic.
-                                      items:
-                                        description: |-
-                                          PatternValue can hold a string, number, or boolean for exact matching.
-                                          PatternValue represents a Quamina pattern value.
-                                          It can be a plain value (string, number, boolean) for exact match,
-                                          or an object with pattern operators like prefix, suffix, wildcard, etc.
-                                          Examples:
-                                            - "value" (exact match string)
-                                            - 123 (exact match number)
-                                            - true (exact match boolean)
-                                        x-kubernetes-preserve-unknown-fields: true
-                                      type: array
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: at least one of source or reference must
-                                  be specified
-                                rule: has(self.source) || has(self.reference)
-                            type: array
-                        type: object
-                    type: object
-                  workflowAutoCreation:
-                    description: |-
-                      WorkflowAutoCreation defines rules for automatically creating Workflows based on Agent attributes.
-                      Multiple rules in this array are combined with OR logic (any rule can match).
-                      Within each rule, fields are combined with AND logic (all specified fields must match).
-                      If any rule matches, the corresponding Workflow will be created.
+                  rules:
+                    description: Rules contains the named reference-access rules.
                     items:
-                      description: WorkflowRule defines the Rules, options, and Workflow
-                        to be created on rules match.
+                      description: ReferenceAccessRule defines whether a source object
+                        may access a referenced Kubernetes object.
                       properties:
+                        effect:
+                          description: Effect determines whether a matching rule allows
+                            or denies access.
+                          enum:
+                          - Allow
+                          - Deny
+                          type: string
+                        name:
+                          description: Name identifies the rule within this Policy.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        reference:
+                          description: Reference identifies the referenced Kubernetes
+                            resource and metadata match.
+                          properties:
+                            group:
+                              description: Group is the Kubernetes API group. Omitted
+                                or empty means the core API group.
+                              type: string
+                            match:
+                              description: Match matches the referenced object's metadata.
+                              minProperties: 1
+                              properties:
+                                labelSelector:
+                                  description: |-
+                                    LabelSelector uses Kubernetes label-selector semantics. An explicit empty selector matches
+                                    every object within the rule's kind, resource, and namespace scope.
+                                  properties:
+                                    matchExpressions:
+                                      description: matchExpressions is a list of label
+                                        selector requirements. The requirements are
+                                        ANDed.
+                                      items:
+                                        description: |-
+                                          A label selector requirement is a selector that contains values, a key, and an operator that
+                                          relates the key and values.
+                                        properties:
+                                          key:
+                                            description: key is the label key that
+                                              the selector applies to.
+                                            type: string
+                                          operator:
+                                            description: |-
+                                              operator represents a key's relationship to a set of values.
+                                              Valid operators are In, NotIn, Exists and DoesNotExist.
+                                            type: string
+                                          values:
+                                            description: |-
+                                              values is an array of string values. If the operator is In or NotIn,
+                                              the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                              the values array must be empty. This array is replaced during a strategic
+                                              merge patch.
+                                            items:
+                                              type: string
+                                            type: array
+                                            x-kubernetes-list-type: atomic
+                                        required:
+                                        - key
+                                        - operator
+                                        type: object
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      description: |-
+                                        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                        map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                        operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                      type: object
+                                  type: object
+                                  x-kubernetes-map-type: atomic
+                                namePattern:
+                                  description: |-
+                                    NamePattern is an optional nonempty array of Quamina field-value alternatives.
+                                    It is a partial field pattern; consumers wrap it in an object with the name field before
+                                    compilation. Literal strings and Quamina operator objects may be mixed. The array shape and
+                                    JSON values are preserved; name-path and Quamina compilation are consumer responsibilities.
+                                  items:
+                                    description: |-
+                                      PatternValue can hold a string, number, or boolean for exact matching.
+                                      PatternValue represents a Quamina pattern value.
+                                      It can be a plain value (string, number, boolean) for exact match,
+                                      or an object with pattern operators like prefix, suffix, wildcard, etc.
+                                      Examples:
+                                        - "value" (exact match string)
+                                        - 123 (exact match number)
+                                        - true (exact match boolean)
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              type: object
+                            resource:
+                              description: Resource is the exact plural Kubernetes
+                                resource name.
+                              minLength: 1
+                              type: string
+                            version:
+                              description: Version is the exact Kubernetes API version.
+                              minLength: 1
+                              type: string
+                          required:
+                          - match
+                          - resource
+                          - version
+                          type: object
+                        source:
+                          description: Source identifies the kind and metadata match
+                            for the object making the reference.
+                          properties:
+                            kind:
+                              description: Kind identifies the source object kind.
+                              enum:
+                              - Hardware
+                              - Task
+                              - Workflow
+                              type: string
+                            match:
+                              description: Match matches the source object's metadata.
+                              minProperties: 1
+                              properties:
+                                labelSelector:
+                                  description: |-
+                                    LabelSelector uses Kubernetes label-selector semantics. An explicit empty selector matches
+                                    every object within the rule's kind, resource, and namespace scope.
+                                  properties:
+                                    matchExpressions:
+                                      description: matchExpressions is a list of label
+                                        selector requirements. The requirements are
+                                        ANDed.
+                                      items:
+                                        description: |-
+                                          A label selector requirement is a selector that contains values, a key, and an operator that
+                                          relates the key and values.
+                                        properties:
+                                          key:
+                                            description: key is the label key that
+                                              the selector applies to.
+                                            type: string
+                                          operator:
+                                            description: |-
+                                              operator represents a key's relationship to a set of values.
+                                              Valid operators are In, NotIn, Exists and DoesNotExist.
+                                            type: string
+                                          values:
+                                            description: |-
+                                              values is an array of string values. If the operator is In or NotIn,
+                                              the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                              the values array must be empty. This array is replaced during a strategic
+                                              merge patch.
+                                            items:
+                                              type: string
+                                            type: array
+                                            x-kubernetes-list-type: atomic
+                                        required:
+                                        - key
+                                        - operator
+                                        type: object
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      description: |-
+                                        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                        map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                        operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                      type: object
+                                  type: object
+                                  x-kubernetes-map-type: atomic
+                                namePattern:
+                                  description: |-
+                                    NamePattern is an optional nonempty array of Quamina field-value alternatives.
+                                    It is a partial field pattern; consumers wrap it in an object with the name field before
+                                    compilation. Literal strings and Quamina operator objects may be mixed. The array shape and
+                                    JSON values are preserved; name-path and Quamina compilation are consumer responsibilities.
+                                  items:
+                                    description: |-
+                                      PatternValue can hold a string, number, or boolean for exact matching.
+                                      PatternValue represents a Quamina pattern value.
+                                      It can be a plain value (string, number, boolean) for exact match,
+                                      or an object with pattern operators like prefix, suffix, wildcard, etc.
+                                      Examples:
+                                        - "value" (exact match string)
+                                        - 123 (exact match number)
+                                        - true (exact match boolean)
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              type: object
+                          required:
+                          - kind
+                          - match
+                          type: object
+                      required:
+                      - effect
+                      - name
+                      - reference
+                      - source
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                required:
+                - rules
+                type: object
+              workflowAutoCreation:
+                description: WorkflowAutoCreation defines rules for creating a Workflow
+                  from an eligible match.
+                properties:
+                  rules:
+                    description: Rules contains the named Workflow auto-creation rules.
+                    items:
+                      description: WorkflowRule defines a rule for creating a Workflow
+                        from matching Agent attributes.
+                      properties:
+                        attributesPattern:
+                          description: |-
+                            AttributesPattern is a complete Quamina pattern matched against the Agent Attributes record.
+                            It has object shape; paths address Attributes directly. Native Quamina fields combine with AND
+                            and leaf alternatives combine with OR. This field is structurally preserved and not compiled
+                            until consumed. Attribute-path correctness and Quamina operator validity are outside CRD validation.
+                          type: object
+                          x-kubernetes-preserve-unknown-fields: true
                         config:
-                          description: Config holds the configuration used to create
-                            the Workflow when a rule matches.
+                          description: Config is used to create one Workflow when
+                            this rule wins selection.
                           properties:
                             addAttributes:
                               description: AddAttributes indicates if the Agent attributes
@@ -997,24 +455,32 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                           type: object
-                        rules:
+                        name:
+                          description: Name identifies the rule within this Policy.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        priority:
                           description: |-
-                            Rules is a list of Quamina patterns used to match against the attributes of an Agent.
-                            See https://github.com/timbray/quamina/blob/main/PATTERNS.md for more information on the required format.
-                            Field names follow Attributes, but a list in Attributes is written as an object,
-                            because a pattern field matches when any element of the list matches. For example,
-                            {"networkInterfaces": {"ports": {"mac": [{"wildcard": "*"}]}}} matches any Agent with a MAC address.
-                            Field names aren't validated; a misspelled field never matches.
-                            Multiple rules in this array are combined with OR logic (any rule can match).
-                            Within each rule, fields are combined with AND logic (all specified fields must match).
-                            If any rule matches, the corresponding Workflow will be created.
-                          items:
-                            type: object
-                            x-kubernetes-preserve-unknown-fields: true
-                          type: array
-                          x-kubernetes-list-type: atomic
+                            Priority determines which eligible rule wins. Omitted means zero, and higher values win.
+                            Selection among equal priorities uses namespace, Policy name, and rule name in ascending order.
+                            Selection depends only on priority and those identity fields. The winner creates one Workflow
+                            from Config in the Policy's namespace; no match creates nothing. This field is optional and
+                            has no API-server default.
+                          format: int32
+                          type: integer
+                      required:
+                      - attributesPattern
+                      - config
+                      - name
                       type: object
                     type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                required:
+                - rules
                 type: object
             type: object
         type: object

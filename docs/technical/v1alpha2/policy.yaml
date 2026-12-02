@@ -5,12 +5,14 @@ metadata:
   name: example
   namespace: tinkerbell
 spec:
-  rules:
-    workflowAutoCreation:
-      - rules:
-          - networkInterfaces:
-              ports:
-                mac: [ { "wildcard": "*" } ]
+  workflowAutoCreation:
+    rules:
+      - name: example-rule
+        priority: 100
+        attributesPattern:
+          networkInterfaces:
+            ports:
+              mac: [{ wildcard: "*" }]
         config:
           addAttributes: true
           disabled: false
@@ -21,13 +23,13 @@ spec:
           volumes:
             - "/etc/data2:/data2:ro"
           references:
-            "mysecret":
-              name: "secret01"
-              resource: "secrets"
-              version: "v1"
+            mysecret:
+              name: secret01
+              resource: secrets
+              version: v1
           timeoutSeconds: 600
           tasks:
-            - name: "example"
+            - name: example
               env:
                 TASK_ENV: task_value
               vars:
@@ -37,103 +39,71 @@ spec:
               timeoutSeconds: 300
               taskRef:
                 name: example
-    referenceAccess:
-      hardware:
-        # all allow rules are combined with a logical OR operation
-        allow:
-          # Exact match — hardware named exactly "node-01"
-          - source:
-              name: [ "node-01" ]
-            reference:
-              group: [ "" ]
-              version: [ "v1" ]
-              name: [ "my-secret" ]
-              resource: [ "secrets" ]
 
-          # Multiple exact matches (OR) — "node-01" or "node-02" or "node-03"
-          - source:
-              name: [ "node-01", "node-02", "node-03" ]
-            reference:
-              name: [ "cluster-config" ]
-              resource: [ "configmaps" ]
+  referenceAccess:
+    rules:
+      - name: allow-production-node-secret
+        effect: Allow
+        source:
+          kind: Hardware
+          match:
+            namePattern:
+              - node-01
+              - prefix: worker-
+            labelSelector:
+              matchLabels:
+                provisioning.example.com/environment: production
+        reference:
+          group: ""
+          version: v1
+          resource: secrets
+          match:
+            namePattern:
+              - my-secret
+            labelSelector:
+              matchLabels:
+                provisioning.example.com/environment: production
 
-          # Wildcard — any hardware whose name starts with "worker-"
-          - source:
-              name: [ { "wildcard": "worker-*" } ]
-            reference:
-              name: [ "worker-credentials" ]
-              resource: [ "secrets" ]
+      - name: allow-example-task-secret
+        effect: Allow
+        source:
+          kind: Task
+          match:
+            namePattern:
+              - example
+              - wildcard: "gpu-*"
+        reference:
+          version: v1
+          resource: secrets
+          match:
+            labelSelector: {}
 
-          # Prefix — any hardware whose name starts with "prod-"
-          - source:
-              name: [ { "prefix": "prod-" } ]
-            reference:
-              resource: [ "secrets" ]
+      - name: allow-example-workflow-secret
+        effect: Allow
+        source:
+          kind: Workflow
+          match:
+            labelSelector:
+              matchExpressions:
+                - key: provisioning.example.com/environment
+                  operator: Exists
+        reference:
+          version: v1
+          resource: configmaps
+          match:
+            namePattern:
+              - cluster-config
+              - suffix: "-shared"
 
-          # Anything-but — any hardware NOT named "control-plane-01"
-          - source:
-              name: [ { "anything-but": [ "control-plane-01" ] } ]
-            reference:
-              name: [ "shared-config" ]
-              resource: [ "configmaps" ]
-
-          # Equals-ignore-case — case-insensitive resource match for hardware named "node-01"
-          - source:
-              name: [ "node-01" ]
-            reference:
-              resource: [ { "equals-ignore-case": "Secrets" } ]
-
-          # Exists — match any hardware that has labels set
-          - source:
-              labels: [ { "exists": true } ]
-            reference:
-              name: [ "global-config" ]
-              resource: [ "configmaps" ]
-
-          # Mixed — exact values and extended patterns in same array (OR)
-          - source:
-              name: [ "node-special", { "wildcard": "gpu-*" }, { "prefix": "edge-" } ]
-            reference:
-              name: [ "gpu-license" ]
-              resource: [ "secrets" ]
-
-          # All fields in the source are combined with a logical AND operation
-          # This matches if the hardware is named "node-01" with the specified labels
-          - source:
-              name: [ "node-01" ]
-              labels: [ "example-label" , "another-label" ]
-            reference:
-              name: [ "node-config" ]
-              resource: [ "configmaps" ]
-        deny:
-          - source:
-              name: [ "node-01" ]
-            reference:
-              name: [ "admin-secret" ]
-              resource: [ "secrets" ]
-      task:
-        allow:
-          - source:
-              name: [ "example-workflow" ]
-            reference:
-              name: [ "my-secret" ]
-              resource: [ "secrets" ]
-        deny:
-          - source:
-              name: [ "example-workflow" ]
-            reference:
-              name: [ "admin-secret" ]
-              resource: [ "secrets" ]
-      workflow:
-        allow:
-          - source:
-              name: [ "example-workflow" ]
-            reference:
-              name: [ "my-secret" ]
-              resource: [ "secrets" ]
-        deny:
-          - source:
-              name: [ "example-workflow" ]
-            reference:
-              name: [ "admin-secret" ]
-              resource: [ "secrets" ]
+      - name: deny-hardware-admin-secret
+        effect: Deny
+        source:
+          kind: Hardware
+          match:
+            labelSelector: {}
+        reference:
+          version: v1
+          resource: secrets
+          match:
+            namePattern:
+              - admin-secret

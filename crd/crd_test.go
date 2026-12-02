@@ -568,21 +568,104 @@ func TestTaskActionNames(t *testing.T) {
 	}
 }
 
-func TestPolicyWorkflowTaskConfig(t *testing.T) {
+func TestPolicyAdmission(t *testing.T) {
 	validate := newCRValidator(t, "policies.tinkerbell.org")
 
+	workflowRule := func(name string) map[string]any {
+		return map[string]any{
+			"name":              name,
+			"attributesPattern": map[string]any{"networkInterfaces": map[string]any{"ports": map[string]any{"mac": []any{map[string]any{"wildcard": "*"}}}}},
+			"config": map[string]any{"tasks": []any{map[string]any{
+				"name":    "provision",
+				"taskRef": map[string]any{"name": "example"},
+			}}},
+		}
+	}
+	matcher := func() map[string]any {
+		return map[string]any{"namePattern": []any{"node-01", map[string]any{"prefix": "worker-"}}}
+	}
+	referenceRule := func(name, effect, kind string) map[string]any {
+		return map[string]any{
+			"name":   name,
+			"effect": effect,
+			"source": map[string]any{"kind": kind, "match": matcher()},
+			"reference": map[string]any{
+				"version":  "v1",
+				"resource": "secrets",
+				"match":    map[string]any{"labelSelector": map[string]any{}},
+			},
+		}
+	}
+
 	tests := map[string]struct {
-		task    map[string]any
+		obj     map[string]any
 		wantErr bool
 	}{
-		"with taskRef":    {task: map[string]any{"name": "provision", "taskRef": map[string]any{"name": "example"}}},
-		"without taskRef": {task: map[string]any{"name": "provision"}, wantErr: true},
+		"workflow rule":              {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{workflowRule("example")}}}}},
+		"workflow priority omitted":  {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{workflowRule("example")}}}}},
+		"workflow priority zero":     {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any { r := workflowRule("example"); r["priority"] = int64(0); return r }()}}}}},
+		"workflow priority negative": {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any { r := workflowRule("example"); r["priority"] = int64(-2147483648); return r }()}}}}},
+		"workflow priority maximum":  {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any { r := workflowRule("example"); r["priority"] = int64(2147483647); return r }()}}}}},
+		"workflow priority overflow": {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any { r := workflowRule("example"); r["priority"] = int64(2147483648); return r }()}}}}, wantErr: true},
+		"missing workflow rules":     {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{}}}, wantErr: true},
+		"workflow unknown attribute payload": {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any {
+			r := workflowRule("raw")
+			r["attributesPattern"] = map[string]any{"customPath": map[string]any{"number": float64(2), "boolean": true, "null": nil, "unknownOperator": map[string]any{"one": "two"}}, "escaped": "line\nbreak"}
+			return r
+		}()}}}}},
+		"workflow task requires taskRef": {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{func() map[string]any {
+			r := workflowRule("example")
+			r["config"] = map[string]any{"tasks": []any{map[string]any{"name": "provision"}}}
+			return r
+		}()}}}}, wantErr: true},
+		"workflow duplicate rule names": {obj: map[string]any{"spec": map[string]any{"workflowAutoCreation": map[string]any{"rules": []any{workflowRule("duplicate"), workflowRule("duplicate")}}}}, wantErr: true},
+		"reference Hardware":            {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("allow-hardware", "Allow", "Hardware")}}}}},
+		"reference Task":                {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("allow-task", "Allow", "Task")}}}}},
+		"reference Workflow":            {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("deny-workflow", "Deny", "Workflow")}}}}},
+		"reference invalid effect":      {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("invalid", "Permit", "Hardware")}}}}, wantErr: true},
+		"reference invalid source kind": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("invalid", "Allow", "Machine")}}}}, wantErr: true},
+		"reference missing match": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("missing-match", "Allow", "Hardware")
+			r["source"] = map[string]any{"kind": "Hardware", "match": map[string]any{}}
+			return r
+		}()}}}}, wantErr: true},
+		"reference empty namePattern": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("empty-name", "Allow", "Hardware")
+			r["source"] = map[string]any{"kind": "Hardware", "match": map[string]any{"namePattern": []any{}}}
+			return r
+		}()}}}}, wantErr: true},
+		"reference both matcher fields": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("both", "Allow", "Hardware")
+			r["source"] = map[string]any{"kind": "Hardware", "match": map[string]any{"namePattern": []any{"node-01", float64(2), true, nil, map[string]any{"prefix": "worker-"}, map[string]any{"unknownOperator": []any{"one", float64(2), false}}}, "labelSelector": map[string]any{}}}
+			return r
+		}()}}}}},
+		"reference label selector alone": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("labels", "Allow", "Hardware")
+			r["source"] = map[string]any{"kind": "Hardware", "match": map[string]any{"labelSelector": map[string]any{"matchLabels": map[string]any{"environment": "production"}}}}
+			return r
+		}()}}}}},
+		"reference empty label selector": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("all-labels", "Allow", "Hardware")}}}}},
+		"reference missing version": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("missing-version", "Allow", "Hardware")
+			r["reference"] = map[string]any{"resource": "secrets", "match": map[string]any{"labelSelector": map[string]any{}}}
+			return r
+		}()}}}}, wantErr: true},
+		"reference missing resource": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("missing-resource", "Allow", "Hardware")
+			r["reference"] = map[string]any{"version": "v1", "match": map[string]any{"labelSelector": map[string]any{}}}
+			return r
+		}()}}}}, wantErr: true},
+		"reference empty group": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{func() map[string]any {
+			r := referenceRule("empty-group", "Allow", "Hardware")
+			ref := r["reference"].(map[string]any)
+			ref["group"] = ""
+			return r
+		}()}}}}},
+		"reference duplicate rule names": {obj: map[string]any{"spec": map[string]any{"referenceAccess": map[string]any{"rules": []any{referenceRule("duplicate", "Allow", "Hardware"), referenceRule("duplicate", "Deny", "Task")}}}}, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			rule := map[string]any{"config": map[string]any{"tasks": []any{tt.task}}}
-			obj := map[string]any{"spec": map[string]any{"rules": map[string]any{"workflowAutoCreation": []any{rule}}}}
-			if errs := validate(obj); (len(errs) > 0) != tt.wantErr {
+			if errs := validate(tt.obj); (len(errs) > 0) != tt.wantErr {
 				t.Errorf("got errors %v, want error: %v", errs, tt.wantErr)
 			}
 		})
