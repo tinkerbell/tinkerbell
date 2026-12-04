@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -151,6 +152,21 @@ func TestHandlerNoFiles(t *testing.T) {
 				t.Error("empty archive is missing its trailer")
 			}
 		})
+	}
+}
+
+func TestHandlerServesSameArchiveForDashedMAC(t *testing.T) {
+	b := &stubBackend{hw: hardwareWithFiles(tinkerbell.OSIEFile{Path: "a.txt", Contents: "a"})}
+	getArchive := func(mac string) []byte {
+		resp := serve(t, b, http.MethodGet, "/bootstrap/"+mac+"/"+ArchiveName)
+		archive := body(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET for %s: got status %d, want %d", mac, resp.StatusCode, http.StatusOK)
+		}
+		return archive
+	}
+	if !bytes.Equal(getArchive(testMAC), getArchive("de-ed-be-ef-fe-ed")) {
+		t.Error("colon and dash URLs returned different bootstrap archives")
 	}
 }
 

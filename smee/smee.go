@@ -184,6 +184,8 @@ type Bind = listener.Bind
 type Bootstrap struct {
 	// Enabled is a flag to enable or disable serving bootstrap archives.
 	Enabled bool
+	// MACAddrFormat controls the MAC spelling in the iPXE bootstrap archive URL.
+	MACAddrFormat constant.MACFormat
 }
 
 type Syslog struct {
@@ -442,7 +444,8 @@ func NewConfig(c Config) *Config {
 			StaticIPAMEnabled: false,
 		},
 		Bootstrap: Bootstrap{
-			Enabled: false,
+			Enabled:       false,
+			MACAddrFormat: constant.MacAddrFormatColon,
 		},
 		OTEL: OTEL{
 			Endpoint:         "",
@@ -545,6 +548,7 @@ func (c *Config) ScriptHandler(log logr.Logger) http.Handler {
 	}
 	if c.Bootstrap.Enabled {
 		jh.BootstrapPath = BootstrapURI
+		jh.BootstrapMACAddrFormat = c.Bootstrap.MACAddrFormat
 	}
 
 	return jh.HandlerFunc()

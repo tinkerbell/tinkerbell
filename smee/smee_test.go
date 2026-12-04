@@ -18,6 +18,7 @@ import (
 	"github.com/insomniacslk/dhcp/iana"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/metric"
 )
@@ -1041,10 +1042,34 @@ func TestScriptHandlerUsesStaticIPXEForDHCPv6AutoStateless(t *testing.T) {
 	}
 }
 
+func initScriptHandlerTestMetrics() {
+	metric.JobDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "test_script_handler_jobs_duration_seconds"}, []string{"from", "op"})
+	metric.JobsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_script_handler_jobs_total"}, []string{"from", "op"})
+	metric.JobsInProgress = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "test_script_handler_jobs_in_progress"}, []string{"from", "op"})
+}
+
+func TestScriptHandlerRendersDashedBootstrapMAC(t *testing.T) {
+	initScriptHandlerTestMetrics()
+	mac := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0x01}
+	cfg := NewConfig(Config{})
+	cfg.Backend = dhcpv6TestBackend{hardware: dhcpv6HardwareForMAC(mac, "2001:db8::1", "")}
+	cfg.Bootstrap.Enabled = true
+	cfg.Bootstrap.MACAddrFormat = constant.MacAddrFormatDash
+
+	req := httptest.NewRequest(http.MethodGet, "/ipxe/script/"+mac.String()+"/auto6.ipxe", nil)
+	resp := httptest.NewRecorder()
+	cfg.ScriptHandler(logr.Discard()).ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("got HTTP %d, want %d", resp.Code, http.StatusOK)
+	}
+	const want = "initrd /bootstrap/00-00-5e-00-53-01/bootstrap.cpio "
+	if !strings.Contains(resp.Body.String(), want) {
+		t.Errorf("missing %q in generated script:\n%s", want, resp.Body.String())
+	}
+}
+
 func TestScriptHandlerPreservesIPv4AutoProxyFallbackWhenDHCPDisabled(t *testing.T) {
-	metric.JobDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "test_ipv4_fallback_jobs_duration_seconds"}, []string{"from", "op"})
-	metric.JobsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_ipv4_fallback_jobs_total"}, []string{"from", "op"})
-	metric.JobsInProgress = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "test_ipv4_fallback_jobs_in_progress"}, []string{"from", "op"})
+	initScriptHandlerTestMetrics()
 	cfg := NewConfig(Config{})
 	cfg.Backend = nil
 	cfg.DHCP.Enabled = false

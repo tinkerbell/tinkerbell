@@ -323,6 +323,39 @@ func TestSmeeConvertKeepsV6DefaultsWithoutPublicIPv6(t *testing.T) {
 	}
 }
 
+func TestRegisterSmeeBootstrapMACAddrFormat(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		env     string
+		want    string
+		wantErr bool
+	}{
+		{name: "default", want: "colon"},
+		{name: "flag", args: []string{"--ipxe-bootstrap-mac-addr-format=dash"}, want: "dash"},
+		{name: "env", env: "dash", want: "dash"},
+		{name: "omit MAC", env: "empty", wantErr: true},
+		{name: "other binary format", env: "dot", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("TINKERBELL_IPXE_BOOTSTRAP_MAC_ADDR_FORMAT", tt.env)
+			}
+			cfg := &SmeeConfig{Config: smee.NewConfig(smee.Config{})}
+			fs := ff.NewFlagSet("test")
+			RegisterSmeeFlags(&Set{FlagSet: fs}, cfg)
+			cmd := &ff.Command{Name: "test", Flags: fs}
+			err := cmd.Parse(tt.args, ff.WithEnvVarPrefix(EnvVarPrefix))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && cfg.Config.Bootstrap.MACAddrFormat.String() != tt.want {
+				t.Errorf("got %q, want %q", cfg.Config.Bootstrap.MACAddrFormat, tt.want)
+			}
+		})
+	}
+}
+
 func TestRegisterSmeeFlagsV6(t *testing.T) {
 	cfg := &SmeeConfig{
 		Config: smee.NewConfig(smee.Config{}),

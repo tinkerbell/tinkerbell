@@ -121,6 +121,7 @@ deployment:
       dhcpv6TftpIP: ""
       dhcpv6TftpPort: 69
       ipxeBinaryInjectMacAddrFormat: "" # one of colon, dot, dash, no-delimiter, empty. defaults to colon when empty.
+      ipxeBootstrapMacAddrFormat: "colon" # MAC separator in iPXE bootstrap archive URLs (colon or dash)
       ipxeEmbeddedScriptPatch: ""
       ipxeHttpBinaryEnabled: true
       ipxeHttpScriptEnabled: true

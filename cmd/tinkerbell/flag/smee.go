@@ -165,6 +165,12 @@ func RegisterSmeeFlags(fs *Set, sc *SmeeConfig) {
 
 	// Bootstrap Flags
 	fs.Register(BootstrapEnabled, ffval.NewValueDefault(&sc.Config.Bootstrap.Enabled, sc.Config.Bootstrap.Enabled))
+	fs.Register(IPXEBootstrapMACAddrFormat, &ffval.Enum[constant.MACFormat]{
+		ParseFunc: func(s string) (constant.MACFormat, error) { return constant.MACFormat(s), nil },
+		Valid:     []constant.MACFormat{constant.MacAddrFormatColon, constant.MacAddrFormatDash},
+		Pointer:   &sc.Config.Bootstrap.MACAddrFormat,
+		Default:   sc.Config.Bootstrap.MACAddrFormat,
+	})
 
 	// Log level
 	fs.Register(SmeeLogLevel, ffval.NewValueDefault(&sc.LogLevel, sc.LogLevel))
@@ -637,6 +643,11 @@ var ISOStaticIPAMEnabled = Config{
 var BootstrapEnabled = Config{
 	Name:  "bootstrap-enabled",
 	Usage: "[bootstrap] serve per-host bootstrap data endpoint and ISO patching capabilities",
+}
+
+var IPXEBootstrapMACAddrFormat = Config{
+	Name:  "ipxe-bootstrap-mac-addr-format",
+	Usage: "[ipxe] MAC address format for the bootstrap archive URL in generated boot scripts (colon or dash)",
 }
 
 // Tink Server flags.
