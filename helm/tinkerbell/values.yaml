@@ -133,6 +133,7 @@ deployment:
       ipxeHttpScriptRetries: 1
       ipxeHttpScriptRetryDelay: 1
       ipxeOverrideArchMapping: "" # a comma separated list of <arch>=<binary> pairs. See the iPXE Architecture Mapping documentation for more details.
+      ipxeScriptBootstrapMacAddrFormat: "colon" # MAC separator in iPXE bootstrap archive URLs (colon or dash)
       ipxeScriptSyslogFqdn: ""
       # -- Syslog hostname or IPv6 address for DHCPv6 boot scripts. Hostnames resolve in iPXE at boot; defaults to dhcpv6SyslogIP.
       ipxeScriptSyslogFqdnV6: ""
