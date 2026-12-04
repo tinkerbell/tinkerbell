@@ -248,6 +248,8 @@ type IPXEHTTPScriptServer struct {
 	ExtraKernelArgsV6 []string
 	KernelName        string
 	InitrdName        string
+	// BootstrapMACAddrFormat controls the MAC separator in the bootstrap archive URL.
+	BootstrapMACAddrFormat constant.MACFormat
 	// SyslogFQDN is the syslog hostname for IPv4 iPXE scripts and ISO images.
 	// If empty, it falls back to DHCP.SyslogIP.
 	SyslogFQDN string
@@ -422,13 +424,14 @@ func NewConfig(c Config) *Config {
 				Enabled: true,
 			},
 			HTTPScriptServer: IPXEHTTPScriptServer{
-				Enabled:           true,
-				Retries:           1,
-				RetryDelay:        1,
-				OSIEURL:           &url.URL{},
-				OSIEURLv6:         &url.URL{},
-				ExtraKernelArgs:   []string{},
-				ExtraKernelArgsV6: []string{},
+				Enabled:                true,
+				Retries:                1,
+				RetryDelay:             1,
+				OSIEURL:                &url.URL{},
+				OSIEURLv6:              &url.URL{},
+				ExtraKernelArgs:        []string{},
+				ExtraKernelArgsV6:      []string{},
+				BootstrapMACAddrFormat: constant.MacAddrFormatColon,
 			},
 			IPXEBinary: IPXEHTTPBinary{
 				InjectMacAddrFormat: constant.MacAddrFormatColon,
@@ -545,6 +548,7 @@ func (c *Config) ScriptHandler(log logr.Logger) http.Handler {
 	}
 	if c.Bootstrap.Enabled {
 		jh.BootstrapPath = BootstrapURI
+		jh.BootstrapMACAddrFormat = c.IPXE.HTTPScriptServer.BootstrapMACAddrFormat
 	}
 
 	return jh.HandlerFunc()

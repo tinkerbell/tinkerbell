@@ -41,6 +41,15 @@ extra `initrd` line itself, with Smee's absolute URL if Smee does not serve that
 script. As with the iPXE script, the archive is
 only served while the interface's `netboot.allowPXE` is `true`; otherwise it is a 403.
 
+The generated bootstrap URL uses a colon-separated MAC by default. Tinkerbell's
+built-in iPXE binary supports this format without any configuration. If you use
+another iPXE client that fails to fetch the colon-separated URL, set
+`--ipxe-script-bootstrap-mac-addr-format=dash`
+(`TINKERBELL_IPXE_SCRIPT_BOOTSTRAP_MAC_ADDR_FORMAT=dash`, or
+`deployment.envs.smee.ipxeScriptBootstrapMacAddrFormat: dash` in Helm). For example,
+the script then requests `/bootstrap/00-00-5e-00-53-01/bootstrap.cpio`.
+Smee accepts both spellings for the same host.
+
 ### ISO
 
 When Smee serves an ISO that reserves a bootstrap slot, it writes the archive into the

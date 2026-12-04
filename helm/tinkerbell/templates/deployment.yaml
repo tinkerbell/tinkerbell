@@ -309,6 +309,8 @@ spec:
               value: {{ coalesce .Values.artifactsFileServerV6 .Values.deployment.envs.smee.ipxeHttpScriptOsieURLv6 | quote }}
             - name: TINKERBELL_IPXE_OVERRIDE_ARCH_MAPPING
               value: {{ .Values.deployment.envs.smee.ipxeOverrideArchMapping | quote }}
+            - name: TINKERBELL_IPXE_SCRIPT_BOOTSTRAP_MAC_ADDR_FORMAT
+              value: {{ .Values.deployment.envs.smee.ipxeScriptBootstrapMacAddrFormat | quote }}
             - name: TINKERBELL_IPXE_SCRIPT_SYSLOG_FQDN_V4
               value: {{ .Values.deployment.envs.smee.ipxeScriptSyslogFqdn | quote }}
             - name: TINKERBELL_IPXE_SCRIPT_SYSLOG_FQDN_V6

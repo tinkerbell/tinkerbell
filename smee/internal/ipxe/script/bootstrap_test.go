@@ -4,6 +4,8 @@ import (
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 )
 
 func renderHook(t *testing.T, bootstrapURL string) string {
@@ -84,11 +86,14 @@ func TestBootstrapURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := bootstrapURL("", mac); got != "" {
+	if got := bootstrapURL("", mac, constant.MacAddrFormatDash); got != "" {
 		t.Errorf("disabled: got %q, want \"\"", got)
 	}
 	// Root-relative: a bare relative path would resolve against the script's directory.
-	if got, want := bootstrapURL("/bootstrap/", mac), "/bootstrap/de:ed:be:ef:fe:ed/bootstrap.cpio"; got != want {
+	if got, want := bootstrapURL("/bootstrap/", mac, constant.MacAddrFormatColon), "/bootstrap/de:ed:be:ef:fe:ed/bootstrap.cpio"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := bootstrapURL("/bootstrap/", mac, constant.MacAddrFormatDash), "/bootstrap/de-ed-be-ef-fe-ed/bootstrap.cpio"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
