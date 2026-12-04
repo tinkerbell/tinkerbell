@@ -142,6 +142,12 @@ func RegisterSmeeFlags(fs *Set, sc *SmeeConfig) {
 	fs.Register(IPXEHTTPScriptRetryDelay, ffval.NewValueDefault(&sc.Config.IPXE.HTTPScriptServer.RetryDelay, sc.Config.IPXE.HTTPScriptServer.RetryDelay))
 	fs.RegisterFamily(IPXEHTTPScriptOSIEURL, V4, &url.URL{URL: sc.Config.IPXE.HTTPScriptServer.OSIEURL})
 	fs.RegisterFamily(IPXEHTTPScriptOSIEURL, V6, &url.URL{URL: sc.Config.IPXE.HTTPScriptServer.OSIEURLv6})
+	fs.Register(IPXEScriptBootstrapMACAddrFormat, &ffval.Enum[constant.MACFormat]{
+		ParseFunc: func(s string) (constant.MACFormat, error) { return constant.MACFormat(s), nil },
+		Valid:     []constant.MACFormat{constant.MacAddrFormatColon, constant.MacAddrFormatDash},
+		Pointer:   &sc.Config.IPXE.HTTPScriptServer.BootstrapMACAddrFormat,
+		Default:   sc.Config.IPXE.HTTPScriptServer.BootstrapMACAddrFormat,
+	})
 	fs.RegisterFamily(IPXEScriptSyslogFQDN, V4, ffval.NewValueDefault(&sc.Config.IPXE.HTTPScriptServer.SyslogFQDN, sc.Config.IPXE.HTTPScriptServer.SyslogFQDN))
 	fs.RegisterFamily(IPXEScriptSyslogFQDN, V6, ffval.NewValueDefault(&sc.Config.IPXE.HTTPScriptServer.SyslogFQDNV6, sc.Config.IPXE.HTTPScriptServer.SyslogFQDNV6))
 	fs.Register(IPXEBinaryInjectMacAddrFormat, &ffval.Enum[constant.MACFormat]{
@@ -165,12 +171,6 @@ func RegisterSmeeFlags(fs *Set, sc *SmeeConfig) {
 
 	// Bootstrap Flags
 	fs.Register(BootstrapEnabled, ffval.NewValueDefault(&sc.Config.Bootstrap.Enabled, sc.Config.Bootstrap.Enabled))
-	fs.Register(IPXEBootstrapMACAddrFormat, &ffval.Enum[constant.MACFormat]{
-		ParseFunc: func(s string) (constant.MACFormat, error) { return constant.MACFormat(s), nil },
-		Valid:     []constant.MACFormat{constant.MacAddrFormatColon, constant.MacAddrFormatDash},
-		Pointer:   &sc.Config.Bootstrap.MACAddrFormat,
-		Default:   sc.Config.Bootstrap.MACAddrFormat,
-	})
 
 	// Log level
 	fs.Register(SmeeLogLevel, ffval.NewValueDefault(&sc.LogLevel, sc.LogLevel))
@@ -525,6 +525,11 @@ var IPXEHTTPScriptRetryDelay = Config{
 	Usage: "[ipxe] delay (in seconds) between retries when fetching kernel and initrd files in the iPXE script",
 }
 
+var IPXEScriptBootstrapMACAddrFormat = Config{
+	Name:  "ipxe-script-bootstrap-mac-addr-format",
+	Usage: "[ipxe] MAC address format for the bootstrap archive URL in generated boot scripts (colon or dash)",
+}
+
 var IPXEScriptSyslogFQDN = Config{
 	Name:  "ipxe-script-syslog-fqdn",
 	Usage: "[ipxe] syslog server hostname/FQDN or address, resolved by iPXE at boot (if empty, falls back to the matching --dhcp-syslog-ip)",
@@ -643,11 +648,6 @@ var ISOStaticIPAMEnabled = Config{
 var BootstrapEnabled = Config{
 	Name:  "bootstrap-enabled",
 	Usage: "[bootstrap] serve per-host bootstrap data endpoint and ISO patching capabilities",
-}
-
-var IPXEBootstrapMACAddrFormat = Config{
-	Name:  "ipxe-bootstrap-mac-addr-format",
-	Usage: "[ipxe] MAC address format for the bootstrap archive URL in generated boot scripts (colon or dash)",
 }
 
 // Tink Server flags.

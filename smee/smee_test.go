@@ -1054,7 +1054,7 @@ func TestScriptHandlerRendersDashedBootstrapMAC(t *testing.T) {
 	cfg := NewConfig(Config{})
 	cfg.Backend = dhcpv6TestBackend{hardware: dhcpv6HardwareForMAC(mac, "2001:db8::1", "")}
 	cfg.Bootstrap.Enabled = true
-	cfg.Bootstrap.MACAddrFormat = constant.MacAddrFormatDash
+	cfg.IPXE.HTTPScriptServer.BootstrapMACAddrFormat = constant.MacAddrFormatDash
 
 	req := httptest.NewRequest(http.MethodGet, "/ipxe/script/"+mac.String()+"/auto6.ipxe", nil)
 	resp := httptest.NewRecorder()
