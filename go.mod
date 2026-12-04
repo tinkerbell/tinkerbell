@@ -9,7 +9,7 @@ require (
 	github.com/avast/retry-go/v4 v4.7.0
 	github.com/bmc-toolbox/bmclib/v2 v2.3.6-0.20261130134844-c27ea9f360bf
 	github.com/bmc-toolbox/common v0.0.3
-	github.com/ccoveille/go-safecast/v2 v2.0.1
+	github.com/ccoveille/go-safecast/v2 v2.1.0
 	github.com/cenkalti/backoff/v5 v5.0.3
 	github.com/containerd/containerd/v2 v2.3.6
 	github.com/containerd/go-cni v1.1.15
