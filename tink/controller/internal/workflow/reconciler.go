@@ -134,8 +134,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	case v1alpha1.WorkflowStateRunning:
 		journal.Log(ctx, "process running workflow")
 
+		now := r.nowFunc()
+
 		// Check if the global timeout has been reached.
-		if wflow.Status.GlobalExecutionStop != nil && r.nowFunc().After(wflow.Status.GlobalExecutionStop.Time) {
+		if stop := wflow.Status.GlobalExecutionStop; stop != nil && !now.Before(stop.Time) {
 			journal.Log(ctx, "global timeout reached")
 			wflow.Status.State = v1alpha1.WorkflowStateTimeout
 			return reconcile.Result{}, mergePatchStatus(ctx, r.client, stored, wflow)
@@ -146,24 +148,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			journal.Log(ctx, "updated workflow AgentID for task transition", "newAgentID", wflow.Status.AgentID)
 		}
 
-		first := firstAction(wflow)
-		if wflow.Status.GlobalExecutionStop == nil && first != nil && wflow.Status.CurrentState != nil && first.ID == wflow.Status.CurrentState.ActionID {
-			if first.ExecutionStart == nil {
-				return reconcile.Result{}, nil
-			}
-			now := r.nowFunc()
-			var skew time.Duration
-			if now.After(first.ExecutionStart.Time) {
-				skew = now.Sub(first.ExecutionStart.Time).Abs()
-			}
-			wflow.Status.GlobalExecutionStop = &metav1.Time{
-				Time: now.Add(time.Duration(wflow.Status.GlobalTimeout) * time.Second).Add(skew),
-			}
-			journal.Log(ctx, "global execution times set")
-			return reconcile.Result{RequeueAfter: time.Until(wflow.Status.GlobalExecutionStop.Time)}, mergePatchStatus(ctx, r.client, stored, wflow)
+		// Start the global timeout the first time the Workflow is seen RUNNING, from the
+		// controller's clock. The first Action can't be used for this: the Agent only reports
+		// its ExecutionStart once the Action has finished, and by the time the controller
+		// reconciles, CurrentState may already point at the next Action.
+		if wflow.Status.GlobalExecutionStop == nil {
+			wflow.Status.GlobalExecutionStop = &metav1.Time{Time: now.Add(time.Duration(wflow.Status.GlobalTimeout) * time.Second)}
+			journal.Log(ctx, "global execution stop set")
 		}
 
-		return reconcile.Result{}, mergePatchStatus(ctx, r.client, stored, wflow)
+		// Requeue for the deadline on every reconcile, not only the one that set it: a
+		// controller restart loses that requeue, and a Workflow waiting for an Agent that never
+		// checks in gets no other event.
+		return reconcile.Result{RequeueAfter: wflow.Status.GlobalExecutionStop.Sub(now)}, mergePatchStatus(ctx, r.client, stored, wflow)
 	case v1alpha1.WorkflowStatePost:
 		journal.Log(ctx, "post actions")
 		s := &state{
@@ -388,16 +385,6 @@ func pointerToValue[V any](ptr *V) V {
 		return zero
 	}
 	return *ptr
-}
-
-// firstAction returns the first Action of the first Task in the Workflow.
-func firstAction(w *v1alpha1.Workflow) *v1alpha1.Action {
-	if len(w.Status.Tasks) > 0 {
-		if len(w.Status.Tasks[0].Actions) > 0 {
-			return &w.Status.Tasks[0].Actions[0]
-		}
-	}
-	return nil
 }
 
 // updateAgentIDIfNeeded updates the Workflow's status.AgentID when transitioning between tasks.

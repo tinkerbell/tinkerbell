@@ -1993,7 +1993,7 @@ func TestReconcileWithMultipleTasksAndAgents(t *testing.T) {
 					APIVersion: "tinkerbell.org/v1alpha1",
 				},
 				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000", // No change expected
+					ResourceVersion: "1001", // GlobalExecutionStop is set; the AgentID is unchanged
 					Name:            "same-agent-workflow",
 					Namespace:       "default",
 				},
@@ -2111,7 +2111,7 @@ func TestReconcileWithMultipleTasksAndAgents(t *testing.T) {
 					APIVersion: "tinkerbell.org/v1alpha1",
 				},
 				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000", // No change expected
+					ResourceVersion: "1001", // GlobalExecutionStop is set; the AgentID is unchanged
 					Name:            "incomplete-task-workflow",
 					Namespace:       "default",
 				},
