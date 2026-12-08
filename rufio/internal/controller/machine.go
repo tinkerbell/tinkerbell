@@ -32,8 +32,10 @@ import (
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 )
 
 // MachineReconciler reconciles a Machine object.
@@ -283,6 +285,16 @@ func (r *MachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manag
 
 	return ctrl.NewControllerManagedBy(mgr).
 		WithOptions(opts).
-		For(&bmc.Machine{}).
+		For(&bmc.Machine{}, builder.WithPredicates(machineEventFilter())).
 		Complete(r)
+}
+
+// machineEventFilter reconciles a Machine update only when the spec or the annotations
+// changed. Rufio writes the status itself, so reconciling on a status change would contact
+// the BMC again right after Rufio checked it. When several providers fail, their errors can
+// come back in a different order each time. That can change the status on every attempt, and
+// Rufio would then contact a failing BMC back to back. Annotation changes reconcile because
+// the refresh-inventory annotation requests a collection.
+func machineEventFilter() predicate.Predicate {
+	return predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{})
 }
