@@ -11,6 +11,43 @@ tests:
       - equal: {path: spec.loadBalancerIP, value: 1.1.1.1}
       - equal: {path: 'metadata.annotations["kube-vip.io/loadbalancerIPs"]', value: "1.1.1.1"}
 
+  - it: omits the gRPC application protocol by default
+    template: templates/service.yaml
+    set:
+      publicIP: 1.1.1.1
+      artifactsFileServer: http://2.2.2.2
+    asserts:
+      - notExists: {path: 'spec.ports[?(@.name == "grpc")].appProtocol'}
+
+  - it: sets the gRPC application protocol when configured
+    template: templates/service.yaml
+    set:
+      publicIP: 1.1.1.1
+      artifactsFileServer: http://2.2.2.2
+      service.ports.grpc.appProtocol: kubernetes.io/h2c
+    asserts:
+      - equal: {path: 'spec.ports[?(@.name == "grpc")].appProtocol', value: kubernetes.io/h2c}
+
+  - it: exposes only enabled Smee ports when TFTP is disabled
+    template: templates/service.yaml
+    set:
+      publicIP: 1.1.1.1
+      artifactsFileServer: http://2.2.2.2
+      deployment.envs.smee.tftpServerEnabled: false
+    asserts:
+      - notExists: {path: 'spec.ports[?(@.name == "tftp")]'}
+      - exists: {path: 'spec.ports[?(@.name == "syslog")]'}
+
+  - it: exposes only enabled Smee ports when syslog is disabled
+    template: templates/service.yaml
+    set:
+      publicIP: 1.1.1.1
+      artifactsFileServer: http://2.2.2.2
+      deployment.envs.smee.syslogEnabled: false
+    asserts:
+      - exists: {path: 'spec.ports[?(@.name == "tftp")]'}
+      - notExists: {path: 'spec.ports[?(@.name == "syslog")]'}
+
   - it: prefers service.loadBalancerIP over publicIP
     template: templates/service.yaml
     set:
