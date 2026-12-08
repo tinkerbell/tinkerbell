@@ -69,20 +69,27 @@ spec:
     protocol: {{ .Values.service.ports.dhcpv6.protocol }}
     name: {{ .Values.service.ports.dhcpv6.name }}
   {{- end }}
+  {{- if .Values.deployment.envs.smee.tftpServerEnabled }}
   - port: {{ .Values.service.ports.tftp.port }}
     targetPort: {{ .Values.service.ports.tftp.name }}
     protocol: {{ .Values.service.ports.tftp.protocol }}
     name: {{ .Values.service.ports.tftp.name }}
+  {{- end }}
+  {{- if .Values.deployment.envs.smee.syslogEnabled }}
   - port: {{ .Values.service.ports.syslog.port }}
     targetPort: {{ .Values.service.ports.syslog.name }}
     protocol: {{ .Values.service.ports.syslog.protocol }}
     name: {{ .Values.service.ports.syslog.name }}
+  {{- end }}
   {{- end }}
   {{- if .Values.deployment.envs.globals.enableTinkServer }}
   - port: {{ .Values.service.ports.grpc.port }}
     targetPort: {{ .Values.service.ports.grpc.name }}
     protocol: {{ .Values.service.ports.grpc.protocol }}
     name: {{ .Values.service.ports.grpc.name }}
+    {{- with .Values.service.ports.grpc.appProtocol }}
+    appProtocol: {{ . | quote }}
+    {{- end }}
   {{- end}}
   {{- if .Values.deployment.envs.globals.enableSecondstar}}
   - port: {{ .Values.service.ports.ssh.port }}

@@ -281,6 +281,8 @@ service:
       port: 547
       protocol: UDP
     grpc:
+      # Optional Service appProtocol, e.g. kubernetes.io/h2c for cleartext HTTP/2.
+      appProtocol: ""
       name: grpc
       port: 42113
       protocol: TCP
