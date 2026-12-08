@@ -31,9 +31,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // MachineReconciler reconciles a Machine object.
@@ -53,6 +57,13 @@ const (
 	// machineRequeueInterval is the interval at which the machine's power state is reconciled.
 	// This should only be used when the power state was successfully retrieved.
 	machineRequeueInterval = 3 * time.Minute
+
+	// machineRetryBaseDelay is how long Rufio waits before it first retries a Machine whose
+	// BMC it failed to contact. A failed attempt can hold a reconcile worker for the whole
+	// BMC connect timeout, and failed logins can lock a BMC account, so the first retries
+	// aren't made any sooner than this, unless the power check interval is shorter: a
+	// failing BMC is then retried at the interval, as a healthy one is checked.
+	machineRetryBaseDelay = time.Minute
 )
 
 // NewMachineReconciler returns a new MachineReconciler. inventoryCollectionEnabled
@@ -141,15 +152,16 @@ func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bm
 	// Initializing BMC Client and Open the connection.
 	bmcClient, err := r.bmcClient(ctx, logger, bm.Spec.Connection.Host, username, password, opts)
 	if err != nil {
-		logger.Error(err, "BMC connection failed", "host", bm.Spec.Connection.Host)
 		bm.SetCondition(bmc.Contactable, bmc.ConditionFalse, bmc.WithMachineConditionMessage(err.Error()))
 		bm.Status.Power = bmc.Unknown
+		err = fmt.Errorf("BMC connection to %s failed: %w", bm.Spec.Connection.Host, err)
 		if patchErr := r.patchStatus(ctx, bm, bmPatch); patchErr != nil {
 			return ctrl.Result{}, utilerrors.NewAggregate([]error{patchErr, err})
 		}
 
-		// requeue as bmc connections can be transient.
-		return ctrl.Result{RequeueAfter: r.powerCheckInterval}, nil
+		// BMC connections can fail transiently. Returning the error retries the Machine with
+		// backoff instead of waiting a full power check interval.
+		return ctrl.Result{}, err
 	}
 
 	// Close BMC connection after reconciliation
@@ -169,10 +181,9 @@ func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bm
 	multiErr := []error{}
 	pErr := r.updatePowerState(ctx, bm, bmcClient)
 	if pErr != nil {
-		logger.Error(pErr, "failed to get Machine power state", "host", bm.Spec.Connection.Host)
 		contactable = bmc.ConditionFalse
 		conditionMsg = bmc.WithMachineConditionMessage(pErr.Error())
-		multiErr = append(multiErr, pErr)
+		multiErr = append(multiErr, fmt.Errorf("BMC %s: %w", bm.Spec.Connection.Host, pErr))
 	}
 
 	// Set condition.
@@ -181,12 +192,20 @@ func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bm
 	// Collect and store BMC inventory on the linked Hardware, if any and if due.
 	// Reuses the bmcClient connection already open above — no second BMC
 	// connection. This is independent of Machine's own status/condition and never
-	// affects this reconcile's ctrl.Result or aggregated error.
-	r.reconcileInventoryIfDue(ctx, logger, bmcClient, bm)
+	// affects this reconcile's ctrl.Result or aggregated error. It's skipped when the
+	// power state read failed: the Machine is then retried with backoff, and a failed
+	// collection leaves the inventory due, so each retry would query the BMC again.
+	if pErr == nil {
+		r.reconcileInventoryIfDue(ctx, logger, bmcClient, bm)
+	}
 
 	// Patch the status after each reconciliation
 	if err := r.patchStatus(ctx, bm, bmPatch); err != nil {
 		multiErr = append(multiErr, err)
+	}
+
+	// An error, including a failed power state read, retries the Machine with backoff.
+	if len(multiErr) > 0 {
 		return ctrl.Result{}, utilerrors.NewAggregate(multiErr)
 	}
 
@@ -282,7 +301,38 @@ func (r *MachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manag
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		WithOptions(opts).
-		For(&bmc.Machine{}).
+		WithOptions(r.controllerOptions(opts)).
+		For(&bmc.Machine{}, builder.WithPredicates(machineEventFilter())).
 		Complete(r)
+}
+
+// machineEventFilter skips Machine updates that change only the status. Rufio writes the
+// status itself, and the BMC connection error it records can differ on every attempt, for
+// example when several providers fail in a different order. Without the filter, each
+// failed attempt's status write would reconcile the Machine again at once, bypassing the
+// rate limiter. Annotation changes still reconcile, because the refresh-inventory
+// annotation requests a collection.
+func machineEventFilter() predicate.Predicate {
+	return predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{})
+}
+
+// controllerOptions returns opts with the Machine controller's own rate limiter, replacing
+// any limiter in opts. The caller shares opts with the Job and Task controllers, so the
+// limiter is set here: a limiter counts failures by namespace and name, and a shared one
+// would mix up a Machine's failures with those of a Job or Task of the same name.
+func (r *MachineReconciler) controllerOptions(opts ctrlcontroller.Options) ctrlcontroller.Options {
+	opts.RateLimiter = newMachineRateLimiter(r.powerCheckInterval)
+
+	return opts
+}
+
+// newMachineRateLimiter returns the rate limiter for retrying a Machine whose BMC can't be
+// contacted. The first retry waits machineRetryBaseDelay, and each further failure doubles
+// the wait, up to maxDelay. controller-runtime's default limiter starts at 5ms, so it
+// retries a failing BMC back to back, about a dozen times in its first minute and a half,
+// and caps at about 16 minutes, which is unrelated to how often Rufio checks a BMC.
+// Capping at the power check interval means Rufio never checks a failing BMC less often
+// than a healthy one.
+func newMachineRateLimiter(maxDelay time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
+	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](machineRetryBaseDelay, maxDelay)
 }
