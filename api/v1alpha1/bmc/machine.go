@@ -70,7 +70,7 @@ type ProviderOptions struct {
 	PreferredOrder []ProviderName `json:"preferredOrder,omitempty"`
 
 	// Providers limits the BMC providers used for this Machine to the ones listed. Providers not
-	// listed never receive the Machine's credentials and are not tried when a listed one fails.
+	// listed are not opened and never receive the Machine's credentials.
 	// When empty, every provider is used, as before. Provider names are case insensitive.
 	// +listType=set
 	// +optional
@@ -114,7 +114,11 @@ type Connection struct {
 	// +optional
 	AuthSecretRef corev1.SecretReference `json:"authSecretRef"`
 
-	// InsecureTLS specifies trusted TLS connections.
+	// InsecureTLS, when true, skips verifying the BMC's TLS certificate. When false, the BMC's
+	// certificate is verified against the system's trusted CAs, which include any CA added to the
+	// Tinkerbell container's trust store, and must name the host in a Subject Alternative Name.
+	// Only some providers verify it, and Rufio connects through every allowed provider at once: see
+	// the Rufio documentation, and limit ProviderOptions.Providers to rely on verification.
 	InsecureTLS bool `json:"insecureTLS"`
 
 	// ProviderOptions contains provider specific options.

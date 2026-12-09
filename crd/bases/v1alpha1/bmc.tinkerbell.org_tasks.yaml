@@ -68,7 +68,12 @@ spec:
                     minLength: 1
                     type: string
                   insecureTLS:
-                    description: InsecureTLS specifies trusted TLS connections.
+                    description: |-
+                      InsecureTLS, when true, skips verifying the BMC's TLS certificate. When false, the BMC's
+                      certificate is verified against the system's trusted CAs, which include any CA added to the
+                      Tinkerbell container's trust store, and must name the host in a Subject Alternative Name.
+                      Only some providers verify it, and Rufio connects through every allowed provider at once: see
+                      the Rufio documentation, and limit ProviderOptions.Providers to rely on verification.
                     type: boolean
                   port:
                     default: 623
@@ -135,7 +140,7 @@ spec:
                       providers:
                         description: |-
                           Providers limits the BMC providers used for this Machine to the ones listed. Providers not
-                          listed never receive the Machine's credentials and are not tried when a listed one fails.
+                          listed are not opened and never receive the Machine's credentials.
                           When empty, every provider is used, as before. Provider names are case insensitive.
                         items:
                           description: ProviderName is the bmclib specific provider
