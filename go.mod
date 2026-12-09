@@ -7,7 +7,7 @@ require (
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/a-h/templ v0.3.1118
 	github.com/avast/retry-go/v4 v4.7.0
-	github.com/bmc-toolbox/bmclib/v2 v2.3.6-0.20261130134844-c27ea9f360bf
+	github.com/bmc-toolbox/bmclib/v2 v2.3.6
 	github.com/bmc-toolbox/common v0.0.3
 	github.com/ccoveille/go-safecast/v2 v2.1.1
 	github.com/cenkalti/backoff/v5 v5.0.3
