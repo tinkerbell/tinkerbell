@@ -28,7 +28,19 @@ spec:
     insecureTLS: false
 ```
 
-The `connection` object contains the required fields for establishing a BMC connection. Fields `host`, `port` represent the BMC IP for the physical machine and `insecureTLS` instructs weather to use insecure TLS connectivity for performing BMC API calls. Field `authSecretRef` is a `SecretReference` which points to a kubernetes secret that contains the username/password for authenticating BMC API calls. If `authSecretRef.namespace` is empty, the secret is looked up in the namespace of the Machine.
+The `connection` object contains the required fields for establishing a BMC connection. Fields `host`, `port` represent the BMC IP for the physical machine and `insecureTLS` says whether to skip verifying the BMC's TLS certificate (see [Verifying BMC certificates](#verifying-bmc-certificates)). Field `authSecretRef` is a `SecretReference` which points to a kubernetes secret that contains the username/password for authenticating BMC API calls. If `authSecretRef.namespace` is empty, the secret is looked up in the namespace of the Machine.
+
+#### Verifying BMC certificates
+
+When `insecureTLS` is `false`, the providers that verify (below) check the BMC's TLS certificate and refuse the connection, before sending any credentials, if the certificate is not valid. A certificate is valid when it chains to a CA the Tinkerbell container trusts and names the `host` in a Subject Alternative Name. A certificate that only sets the Common Name is refused.
+
+Rufio trusts the system CAs of its container. To trust a BMC's CA that is not among them, add it to the container's trust store, for example by mounting it with the chart's `deployment.volumes` and `deployment.volumeMounts`. On Linux, Go reads the trust store from the paths in the `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables when they are set (see [crypto/x509](https://pkg.go.dev/crypto/x509#SystemCertPool)). `SSL_CERT_FILE` replaces the default CA bundle rather than adding to it.
+
+The providers built on bmclib's shared HTTP client verify the certificate: `gofish`, `dell`, `lenovo`, `compal`, `openbmc`, `asrockrack`, Home Assistant and the RPC provider. The `supermicro` and `IntelAMT` providers do not verify it yet, whatever `insecureTLS` says. `ipmi` and `ipmitool` do not use TLS.
+
+Rufio opens every provider it may use at the same time, not one after another. So if a Machine or Task leaves `providerOptions.providers` empty, `supermicro` and IPMI also connect and send the credentials, whether or not `gofish` accepts the certificate. To rely on verification, list only providers that verify in `providerOptions.providers`, for example `[gofish]`.
+
+Set `insecureTLS: true` for a BMC whose certificate can't be verified, such as a self-signed certificate.
 
 ### Machine controller
 
