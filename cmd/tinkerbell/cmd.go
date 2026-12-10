@@ -385,6 +385,7 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		cancel()
 		return errors.Join(err, g.Wait())
 	}
+	readyChecks := newReadinessChecks(cliLog)
 	switch globals.Backend {
 	case "kube":
 		if globals.EnableCRDMigrations {
@@ -418,6 +419,13 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		if err != nil {
 			return startupErr(fmt.Errorf("failed to create kube backend: %w", err))
 		}
+		backendReady := readyChecks.add("backend")
+		g.Go(func() error {
+			if b.WaitForCacheSync(ctx) {
+				backendReady.Ready()
+			}
+			return nil
+		})
 		s.Config.Backend = b.RenderedReader()
 		h.Config.SetBackendFromFilterer(b.RenderedReader())
 		ts.Config.SetBackends(b)
@@ -457,6 +465,8 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		return nil
 	})
 
+	readyChecks.addServices(globals, s, ts, ssc)
+
 	// Initialize Smee metrics before starting goroutines so that metric
 	// globals (JobsTotal, JobsInProgress, etc.) are ready before the HTTP
 	// server can receive iPXE script requests that reference them.
@@ -481,7 +491,7 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 
 	// HTTP server
 	g.Go(func() error {
-		return startHTTPServer(ctx, globals, s, h, uic, startTime)
+		return startHTTPServer(ctx, globals, s, h, uic, startTime, readyChecks.checkers)
 	})
 
 	// Tink Server

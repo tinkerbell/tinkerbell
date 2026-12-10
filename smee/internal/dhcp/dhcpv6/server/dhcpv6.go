@@ -47,6 +47,8 @@ type DHCPv6 struct {
 	QueueSize int
 	// HandlerTimeout is the per-packet timeout passed to handlers.
 	HandlerTimeout time.Duration
+	// OnListen, when set, is called once Serve has bound the socket.
+	OnListen func()
 
 	server *server6.Server
 }
@@ -93,6 +95,9 @@ func (s *DHCPv6) Serve(ctx context.Context) error {
 	)
 	if err != nil {
 		return err
+	}
+	if s.OnListen != nil {
+		s.OnListen()
 	}
 
 	var workerWg sync.WaitGroup
