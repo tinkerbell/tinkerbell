@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-//go:generate go run golang.org/x/tools/cmd/stringer@latest -type=facility -output=facility_string.go
+//go:generate go run golang.org/x/tools/cmd/stringer@v0.54.0 -type=facility -output=facility_string.go
 type facility byte
 
 const (
@@ -38,7 +38,7 @@ const (
 	local7
 )
 
-//go:generate go run golang.org/x/tools/cmd/stringer@latest -type=severity -output=severity_string.go
+//go:generate go run golang.org/x/tools/cmd/stringer@v0.54.0 -type=severity -output=severity_string.go
 type severity byte
 
 const (
