@@ -39,9 +39,9 @@ const _facility_name = "kernusermaildaemonauthsysloglprnewsuucpclockauthprivftpn
 var _facility_index = [...]uint8{0, 4, 8, 12, 18, 22, 28, 31, 35, 39, 44, 52, 55, 58, 63, 68, 72, 78, 84, 90, 96, 102, 108, 114, 120}
 
 func (i facility) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_facility_index)-1 {
+	if i < 0 || i > 23 {
 		return "facility(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _facility_name[_facility_index[idx]:_facility_index[idx+1]]
 }
