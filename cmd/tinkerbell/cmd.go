@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	controllerruntime "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
 )
 
 var (
@@ -385,6 +386,18 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		cancel()
 		return errors.Join(err, g.Wait())
 	}
+	// readyChecks are the checks /readyz runs: one for each enabled service
+	// that takes traffic, and one for the backend cache those services read.
+	// The backend check covers the indexed types, not rendering, which
+	// finishes after the cache syncs. Controllers take no traffic, and with
+	// leader election a standby replica never starts them, so they have no
+	// check.
+	readyChecks := map[string]healthz.Checker{}
+	readiness := func(name string) *readinessFlag {
+		f := &readinessFlag{}
+		readyChecks[name] = f.Check
+		return f
+	}
 	switch globals.Backend {
 	case "kube":
 		if globals.EnableCRDMigrations {
@@ -418,6 +431,13 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		if err != nil {
 			return startupErr(fmt.Errorf("failed to create kube backend: %w", err))
 		}
+		backendReady := readiness("backend")
+		g.Go(func() error {
+			if b.WaitForCacheSync(ctx) {
+				backendReady.Ready()
+			}
+			return nil
+		})
 		s.Config.Backend = b.RenderedReader()
 		h.Config.SetBackendFromFilterer(b.RenderedReader())
 		ts.Config.SetBackends(b)
@@ -457,6 +477,16 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		return nil
 	})
 
+	if globals.EnableSmee {
+		s.Config.Readiness = readiness("smee")
+	}
+	if globals.EnableTinkServer {
+		ts.Config.Readiness = readiness("tink-server")
+	}
+	if globals.EnableSecondStar {
+		ssc.Config.Readiness = readiness("secondstar")
+	}
+
 	// Initialize Smee metrics before starting goroutines so that metric
 	// globals (JobsTotal, JobsInProgress, etc.) are ready before the HTTP
 	// server can receive iPXE script requests that reference them.
@@ -481,7 +511,7 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 
 	// HTTP server
 	g.Go(func() error {
-		return startHTTPServer(ctx, globals, s, h, uic, startTime)
+		return startHTTPServer(ctx, globals, s, h, uic, startTime, readyChecks)
 	})
 
 	// Tink Server

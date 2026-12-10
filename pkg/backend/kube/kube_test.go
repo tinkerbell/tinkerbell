@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -67,6 +68,31 @@ func TestNewBackend(t *testing.T) {
 			}
 			if !tt.shouldErr && b == nil {
 				t.Fatal("expected backend")
+			}
+		})
+	}
+}
+
+func TestWaitForCacheSync(t *testing.T) {
+	for name, synced := range map[string]bool{"synced": true, "not synced": false} {
+		t.Run(name, func(t *testing.T) {
+			b, err := NewBackend(Backend{ClientConfig: new(rest.Config)}, func(o *cluster.Options) {
+				cl := newWorkingClient(t)
+				o.NewClient = func(*rest.Config, client.Options) (client.Client, error) {
+					return cl, nil
+				}
+				o.MapperProvider = func(*rest.Config, *http.Client) (meta.RESTMapper, error) {
+					return cl.RESTMapper(), nil
+				}
+				o.NewCache = func(*rest.Config, cache.Options) (cache.Cache, error) {
+					return &informertest.FakeInformers{Scheme: cl.Scheme(), Synced: &synced}, nil
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := b.WaitForCacheSync(context.Background()); got != synced {
+				t.Errorf("WaitForCacheSync() = %v, want %v", got, synced)
 			}
 		})
 	}

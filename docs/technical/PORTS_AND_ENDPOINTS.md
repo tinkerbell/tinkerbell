@@ -86,8 +86,30 @@ with `--disable-http-to-https-redirect`.
 | Route | Method | HTTPS | Redirect | Service | Description |
 |-------|--------|-------|----------|---------|-------------|
 | `/healthcheck` | GET | | | HTTP server | JSON response with `git_rev`, `uptime_seconds`, `goroutines` |
-| `/healthz` | GET | | | HTTP server | Kubernetes-style liveness probe (returns `ok`) |
-| `/readyz` | GET | | | HTTP server | Kubernetes-style readiness probe (returns `ok`) |
+| `/livez` | GET | | | HTTP server | Liveness probe. Returns `ok` whenever the server answers |
+| `/healthz` | GET | | | HTTP server | Alias of `/livez` |
+| `/readyz` | GET | | | HTTP server | Readiness probe. Returns `ok` once every readiness check passes, and 500 listing each check until then |
+
+`/readyz` runs one check per enabled service that takes traffic, plus one for
+the Kubernetes backend cache:
+
+| Check | Passes when |
+|-------|-------------|
+| `backend` | The kube backend's cache has synced for every indexed type. Only with `--backend kube` |
+| `smee` | Every enabled DHCP, DHCPv6, TFTP and syslog socket is bound |
+| `tink-server` | The gRPC listener is bound for every enabled address family |
+| `secondstar` | The SSH listener is bound for every enabled address family |
+
+The controllers (Tink Controller, Rufio) take no traffic and have no check.
+Each endpoint accepts `?verbose` to list every check, `?exclude=<check>` to
+skip one, and a subpath such as `/readyz/smee` to run one.
+
+The `backend` check doesn't cover two cases:
+
+- Types read without an index, such as the Secrets Secondstar reads, load on
+  first read. That read waits while the type loads.
+- With Hardware rendering enabled, Hardware with templates renders after the
+  cache syncs. Until then Smee, Tootles and Secondstar treat it as not found.
 
 ### Prometheus Metrics
 
