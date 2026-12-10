@@ -507,6 +507,10 @@ spec:
               protocol: {{ .protocol }}
             {{- end }}
           {{- end }}
+          {{- with .Values.deployment.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources: {{ toYaml .Values.deployment.resources | nindent 12 }}
           securityContext:
             capabilities:

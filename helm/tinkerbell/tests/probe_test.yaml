@@ -1,0 +1,54 @@
+suite: container probes
+templates:
+  - templates/deployment.yaml
+set:
+  trustedProxies: [127.0.0.1/24]
+  publicIP: 1.1.1.1
+  artifactsFileServer: http://2.2.2.2
+tests:
+  - it: sets no readiness probe by default
+    asserts:
+      # Without this, notExists also passes when the filter matches no container.
+      - exists:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].image
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].readinessProbe
+
+  - it: renders the readiness probe as given
+    set:
+      deployment.readinessProbe:
+        tcpSocket:
+          port: grpc
+        periodSeconds: 2
+        failureThreshold: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].readinessProbe
+          value:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 2
+            failureThreshold: 2
+      # The values.yaml example probes the port by this name.
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].ports
+          content:
+            name: grpc
+          any: true
+
+  - it: renders the readiness probe when the DaemonSet is enabled
+    set:
+      deployment.daemonSet.enabled: true
+      deployment.readinessProbe:
+        httpGet:
+          path: /healthcheck
+          port: http
+    asserts:
+      - isKind:
+          of: DaemonSet
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].readinessProbe
+          value:
+            httpGet:
+              path: /healthcheck
+              port: http
