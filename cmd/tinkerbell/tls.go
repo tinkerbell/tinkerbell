@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"fmt"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-logr/logr"
+)
+
+// tlsReloadInterval is how often a certReloader re-reads its files. The
+// kubelet takes a minute or more to update a mounted Secret, and cert-manager
+// renews weeks before expiry, so reacting faster gains nothing.
+const tlsReloadInterval = 30 * time.Second
+
+// certReloader serves a TLS certificate and key read from files, and re-reads
+// the files so that a certificate renewed on disk is served without a restart.
+//
+// It polls instead of watching for file system events. Polling needs no
+// inotify instances or watches, which a busy node can run out of, and works
+// the same whether the files are replaced in place or through the kubelet's
+// symlink swap.
+type certReloader struct {
+	certFile string
+	keyFile  string
+	interval time.Duration
+
+	cert atomic.Pointer[tls.Certificate]
+
+	// sums holds the SHA-256 of the certificate and key files cert was parsed
+	// from, so an unchanged pair is not parsed and logged again. A digest
+	// avoids keeping a second copy of the private key. Only reload uses it.
+	sums [2][sha256.Size]byte
+}
+
+// newCertReloader returns a certReloader that serves the pair in certFile and
+// keyFile. It reads the files before returning, so a missing or invalid pair
+// fails startup instead of the first handshake.
+func newCertReloader(certFile, keyFile string, interval time.Duration) (*certReloader, error) {
+	if interval <= 0 {
+		return nil, fmt.Errorf("TLS reload interval must be positive, got %s", interval)
+	}
+	r := &certReloader{certFile: certFile, keyFile: keyFile, interval: interval}
+	if _, err := r.reload(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// GetCertificate returns the last certificate that loaded successfully. It
+// has the signature of tls.Config.GetCertificate.
+func (r *certReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return r.cert.Load(), nil
+}
+
+// Run re-reads the files every interval until ctx is done. If the files can't
+// be loaded, it logs the error and keeps serving the last good certificate,
+// so a renewal written in two steps or a bad Secret never takes TLS down.
+func (r *certReloader) Run(ctx context.Context, log logr.Logger) {
+	t := time.NewTicker(r.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		changed, err := r.reload()
+		if err != nil {
+			log.Error(err, "failed to reload TLS certificate, serving the previous one")
+			continue
+		}
+		if changed {
+			kv := []any{"certFile", r.certFile}
+			// Leaf is nil when GODEBUG=x509keypairleaf=0.
+			if leaf := r.cert.Load().Leaf; leaf != nil {
+				kv = append(kv, "notAfter", leaf.NotAfter)
+			}
+			log.Info("reloaded TLS certificate", kv...)
+		}
+	}
+}
+
+// reload reads the files and, if their contents changed, serves the new pair.
+// It reports whether the served certificate changed. It must not be called
+// concurrently.
+func (r *certReloader) reload() (bool, error) {
+	certPEM, err := os.ReadFile(r.certFile)
+	if err != nil {
+		return false, err
+	}
+	keyPEM, err := os.ReadFile(r.keyFile)
+	if err != nil {
+		return false, err
+	}
+	sums := [2][sha256.Size]byte{sha256.Sum256(certPEM), sha256.Sum256(keyPEM)}
+	// Compare only once a pair has loaded, so the first read always parses.
+	if r.cert.Load() != nil && sums == r.sums {
+		return false, nil
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return false, fmt.Errorf("failed to load key pair from %s and %s: %w", r.certFile, r.keyFile, err)
+	}
+	r.cert.Store(&cert)
+	r.sums = sums
+	return true, nil
+}
