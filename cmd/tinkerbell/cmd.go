@@ -299,12 +299,14 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 	// Tink Server
 	ts.Convert(globals.BindAddr, globals.BindAddrV6)
 	// Configure TLS if cert and key files are provided
+	var tinkServerCert *certReloader
 	if globals.TLS.CertFile != "" && globals.TLS.KeyFile != "" {
-		creds, err := credentials.NewServerTLSFromFile(globals.TLS.CertFile, globals.TLS.KeyFile)
+		r, err := newCertReloader(globals.TLS.CertFile, globals.TLS.KeyFile, tlsReloadInterval)
 		if err != nil {
 			return fmt.Errorf("failed to load TLS credentials for Tink Server gRPC: %w", err)
 		}
-		ts.Config.TLS.Cert = creds
+		ts.Config.TLS.Cert = credentials.NewTLS(&tls.Config{GetCertificate: r.GetCertificate})
+		tinkServerCert = r
 		// When using TLS with the Tink Server, the Agent needs to know that TLS is enabled.
 		// Set UseTLS so the iPXE script template emits tinkerbell_tls=true in kernel args.
 		s.Config.TinkServer.UseTLS = true
@@ -494,6 +496,16 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		if err := ts.Config.Start(ctx, getLogger(ll).WithName("tink-server")); err != nil {
 			return fmt.Errorf("failed to start tink server service: %w", err)
 		}
+		return nil
+	})
+
+	// Tink Server TLS certificate reloads
+	g.Go(func() error {
+		if !globals.EnableTinkServer || tinkServerCert == nil {
+			return nil
+		}
+		ll := ternary((ts.LogLevel != 0), ts.LogLevel, globals.LogLevel)
+		tinkServerCert.Run(ctx, getLogger(ll).WithName("tink-server"))
 		return nil
 	})
 

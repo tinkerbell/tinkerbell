@@ -130,6 +130,12 @@ The TLS configuration uses TLS 1.2 as the minimum version to ensure security whi
 
 The gRPC server uses the provided TLS certificate for securing communications between Tink Agents and the Tink Server. This enables encrypted communication for all gRPC API calls.
 
+The gRPC server re-reads the certificate and key files every 30 seconds, so a certificate renewed on disk, for example by cert-manager into a mounted Secret, is served without a restart. New connections get the new certificate, and established connections are kept. If the new files can't be loaded, the server logs `failed to reload TLS certificate, serving the previous one` under the `tink-server` logger, retries on the next interval, and keeps serving the last certificate it loaded.
+
+Mount the Secret as a directory. The kubelet never updates a file mounted with `subPath`, so a renewed certificate would not reach the server.
+
+The consolidated HTTPS server doesn't reload its certificate yet and needs a restart to pick up a renewed one.
+
 ## DNS Configuration for TLS
 
 When using TLS, ensure proper DNS configuration so that clients can connect to Tinkerbell services using the correct domain names. This is critical because TLS certificates are associated with specific domain names.
