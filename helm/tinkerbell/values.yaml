@@ -206,6 +206,19 @@ deployment:
     # When unset, the interface from the default route will be used.
     # sourceInterface: eno1
   nodeSelector: {}
+  # readinessProbe is the Tinkerbell container's readiness probe. Without one, the pod is Ready as
+  # soon as the container starts, before any service listens. The chart sets no default because the
+  # right check depends on which services are enabled. For example, to wait for Tink Server, using
+  # the container port named by service.ports.grpc.name. This needs
+  # deployment.envs.globals.enableTinkServer: true, or the grpc port doesn't exist. The kubelet
+  # probes the pod IP, so Tink Server must listen there (the default, with bindAddr empty). In a
+  # dual-stack cluster, tinkServer.bindPortV6 must equal tinkServer.bindPort.
+  # readinessProbe:
+  #   tcpSocket:
+  #     port: grpc
+  #   periodSeconds: 2
+  #   failureThreshold: 2
+  readinessProbe: {}
   replicas: 1
   resources:
     limits:
