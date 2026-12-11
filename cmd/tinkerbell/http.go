@@ -21,6 +21,7 @@ import (
 	httpserver "github.com/tinkerbell/tinkerbell/pkg/http/server"
 	"github.com/tinkerbell/tinkerbell/smee"
 	"github.com/tinkerbell/tinkerbell/tink/server"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
@@ -28,6 +29,7 @@ const (
 	routeMetrics           = "/metrics"
 	routeHealthcheck       = "/healthcheck"
 	routeHealthz           = "/healthz"
+	routeLivez             = "/livez"
 	routeReadyz            = "/readyz"
 	routeSmeeMetrics       = "/smee/metrics"
 	routeTinkServerMetrics = "/tink-server/metrics"
@@ -44,8 +46,9 @@ const (
 )
 
 // startHTTPServer registers all HTTP/HTTPS routes, applies middleware, and
-// starts the consolidated HTTP server. It blocks until ctx is cancelled.
-func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.SmeeConfig, h *flag.TootlesConfig, uic *flag.UIConfig, startTime time.Time) error {
+// starts the consolidated HTTP server. readyChecks are the checks /readyz runs.
+// It blocks until ctx is cancelled.
+func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.SmeeConfig, h *flag.TootlesConfig, uic *flag.UIConfig, startTime time.Time, readyChecks map[string]healthz.Checker) error {
 	httpLog := getLogger(globals.LogLevel).WithName("http")
 	routeList := &httpserver.Routes{}
 	tlsEnabled := len(s.Config.TLS.Certs) > 0
@@ -174,8 +177,7 @@ func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.Sm
 	)
 
 	routeList.Register(routeHealthcheck, middleware.WithLogLevel(middleware.LogLevelNever, handler.HealthCheck(httpLog, startTime)), "Healthcheck handler")
-	routeList.Register(routeHealthz, middleware.WithLogLevel(middleware.LogLevelNever, handler.Healthz()), "Liveness probe handler")
-	routeList.Register(routeReadyz, middleware.WithLogLevel(middleware.LogLevelNever, handler.Readyz()), "Readiness probe handler")
+	registerProbes(routeList, readyChecks)
 
 	redirectToHTTPS := !globals.TLS.DisableHTTPToHTTPSRedirect && tlsEnabled
 	httpMux, httpsMux := routeList.Muxes(httpLog, globals.HTTPSPort, redirectToHTTPS)
@@ -221,6 +223,30 @@ func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.Sm
 	}
 	httpLog.Info("starting HTTP server", kvs...)
 	return srv.Serve(ctx, httpLog, httpHandler, httpsHandler)
+}
+
+// registerProbes registers the liveness and readiness endpoints. /readyz runs
+// readyChecks. /livez, and /healthz for probes written before it existed, pass
+// whenever the server answers: every failure a restart would fix already ends
+// the process, so a liveness check could only restart pods for outages a
+// restart doesn't fix.
+func registerProbes(routeList *httpserver.Routes, readyChecks map[string]healthz.Checker) {
+	live := &healthz.Handler{Checks: map[string]healthz.Checker{"ping": healthz.Ping}}
+	ready := &healthz.Handler{Checks: readyChecks}
+	for _, p := range []struct {
+		route   string
+		handler http.Handler
+		desc    string
+	}{
+		{routeLivez, live, "Liveness probe handler"},
+		{routeHealthz, live, "Liveness probe handler (alias of /livez)"},
+		{routeReadyz, ready, "Readiness probe handler"},
+	} {
+		// healthz.Handler serves every check at "/" and each one at "/<name>".
+		h := middleware.WithLogLevel(middleware.LogLevelNever, http.StripPrefix(p.route, p.handler))
+		routeList.Register(p.route, h, p.desc)
+		routeList.Register(p.route+"/", h, p.desc+", one check per subpath")
+	}
 }
 
 // registerISORoutes registers the ISO handler of every served family. An ISO is

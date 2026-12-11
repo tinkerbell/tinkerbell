@@ -31,6 +31,8 @@ type TFTP struct {
 	// Routes in order. The caller is responsible for constructing the
 	// Router with the routes it wants to enable.
 	Router Router
+	// OnListen, when set, is called once the socket is bound.
+	OnListen func()
 }
 
 // ListenAndServe will listen and serve iPXE binaries over TFTP.
@@ -38,6 +40,9 @@ func (h *TFTP) ListenAndServe(ctx context.Context) error {
 	conn, err := listener.UDP(h.Addr)
 	if err != nil {
 		return err
+	}
+	if h.OnListen != nil {
+		h.OnListen()
 	}
 
 	h.Log.Info("starting TFTP server",
