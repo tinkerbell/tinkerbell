@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rsa"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -281,30 +280,28 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 	}
 	s.Config.OTEL.Endpoint = globals.OTELEndpoint
 	s.Config.OTEL.InsecureEndpoint = globals.OTELInsecure
-	// Configure TLS if cert and key files are provided
+	// The HTTPS server and Tink Server gRPC serve the same certificate and key,
+	// so one reloader serves both.
+	tlsLog := log.WithName("tls")
+	var tlsCert *certReloader
 	if globals.TLS.CertFile != "" && globals.TLS.KeyFile != "" {
-		// Load the certificates with extensive logging
-		// This key must be of type RSA. iPXE does not support ECDSA keys.
-		cert, err := tls.LoadX509KeyPair(globals.TLS.CertFile, globals.TLS.KeyFile)
+		// Only Smee's iPXE clients need an RSA key.
+		var onLoad func(tls.Certificate)
+		if globals.EnableSmee {
+			onLoad = warnIfNotRSA(tlsLog)
+		}
+		r, err := newCertReloader(globals.TLS.CertFile, globals.TLS.KeyFile, tlsReloadInterval, onLoad)
 		if err != nil {
-			return fmt.Errorf("failed to load TLS certificates for Smee HTTP: %w", err)
+			return fmt.Errorf("failed to load TLS certificate: %w", err)
 		}
-		// iPXE only supports using RSA keys for TLS. https://github.com/ipxe/ipxe/issues/1179
-		if _, ok := cert.PrivateKey.(*rsa.PrivateKey); !ok {
-			log.Info("WARNING: iPXE only supports RSA certificates. HTTPS for Smee's iPXE binaries and scripts might not work", "certType", fmt.Sprintf("%T", cert.PrivateKey))
-		}
-		s.Config.TLS.Certs = []tls.Certificate{cert}
+		tlsCert = r
+		s.Config.TLS.GetCertificate = r.GetCertificate
 	}
 
 	// Tink Server
 	ts.Convert(globals.BindAddr, globals.BindAddrV6)
-	// Configure TLS if cert and key files are provided
-	if globals.TLS.CertFile != "" && globals.TLS.KeyFile != "" {
-		creds, err := credentials.NewServerTLSFromFile(globals.TLS.CertFile, globals.TLS.KeyFile)
-		if err != nil {
-			return fmt.Errorf("failed to load TLS credentials for Tink Server gRPC: %w", err)
-		}
-		ts.Config.TLS.Cert = creds
+	if tlsCert != nil {
+		ts.Config.TLS.Cert = credentials.NewTLS(&tls.Config{GetCertificate: tlsCert.GetCertificate})
 		// When using TLS with the Tink Server, the Agent needs to know that TLS is enabled.
 		// Set UseTLS so the iPXE script template emits tinkerbell_tls=true in kernel args.
 		s.Config.TinkServer.UseTLS = true
@@ -494,6 +491,15 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		if err := ts.Config.Start(ctx, getLogger(ll).WithName("tink-server")); err != nil {
 			return fmt.Errorf("failed to start tink server service: %w", err)
 		}
+		return nil
+	})
+
+	// TLS certificate reloads for the HTTPS server and Tink Server
+	g.Go(func() error {
+		if tlsCert == nil {
+			return nil
+		}
+		tlsCert.Run(ctx, tlsLog)
 		return nil
 	})
 
