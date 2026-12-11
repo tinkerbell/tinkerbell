@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"time"
@@ -53,8 +54,10 @@ type Config struct {
 	// V4 and V6 are the per-family listen addresses and ports.
 	V4 Listener
 	V6 Listener
-	// TLSCerts are in-memory TLS certificates. Must be provided to enable the HTTPS server.
-	TLSCerts []tls.Certificate
+	// GetCertificate returns the certificate to serve for a TLS handshake. It is
+	// called for every handshake, so it can return a renewed certificate
+	// without a restart. Must be provided to enable the HTTPS server.
+	GetCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	// ReadTimeout is the maximum duration for reading the entire request.
 	ReadTimeout time.Duration
 	// ReadHeaderTimeout is the maximum duration for reading request headers.
@@ -117,7 +120,7 @@ func (c *Config) Serve(ctx context.Context, log logr.Logger, httpHandler http.Ha
 	c.setDefaults()
 	g, ctx := errgroup.WithContext(ctx)
 
-	serveHTTPS := len(c.TLSCerts) > 0 && httpsHandler != nil
+	serveHTTPS := c.GetCertificate != nil && httpsHandler != nil
 	families := []struct {
 		family   string
 		listener Listener
@@ -161,12 +164,8 @@ func (c *Config) Serve(ctx context.Context, log logr.Logger, httpHandler http.Ha
 			if l.HTTPSHandler != nil {
 				hs = l.HTTPSHandler
 			}
-			tlsCfg := &tls.Config{
-				MinVersion:   tls.VersionTLS12,
-				Certificates: c.TLSCerts,
-			}
 			g.Go(func() error {
-				return c.doServe(ctx, log.WithValues("server", "https"), l.Addr, l.HTTPSPort, hs, tlsCfg)
+				return c.doServe(ctx, log.WithValues("server", "https"), l.Addr, l.HTTPSPort, hs, c.TLSConfig())
 			})
 			started++
 		}
@@ -184,11 +183,27 @@ func (c *Config) Serve(ctx context.Context, log logr.Logger, httpHandler http.Ha
 	return nil
 }
 
+// TLSConfig returns the TLS config of the HTTPS server. It must not set
+// Certificates: crypto/tls serves those instead of calling GetCertificate when
+// a client sends no server name, as clients that connect by IP address do.
+func (c *Config) TLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: c.GetCertificate,
+	}
+}
+
 func (c *Config) doServe(ctx context.Context, log logr.Logger, bindAddr netip.Addr, port int, handler http.Handler, tlsCfg *tls.Config) error {
 	l, err := listener.TCP(ctx, bindAddr, port)
 	if err != nil {
 		return err
 	}
+	return c.serveListener(ctx, log, l, handler, tlsCfg)
+}
+
+// serveListener serves handler on l, over TLS if tlsCfg is not nil, until ctx
+// is cancelled. It closes l.
+func (c *Config) serveListener(ctx context.Context, log logr.Logger, l net.Listener, handler http.Handler, tlsCfg *tls.Config) error {
 	addr := l.Addr().String()
 
 	server := &http.Server{
@@ -207,7 +222,7 @@ func (c *Config) doServe(ctx context.Context, log logr.Logger, bindAddr netip.Ad
 	go func() {
 		var err error
 		if tlsCfg != nil {
-			// Use in-memory certificates from TLSConfig.
+			// The certificate comes from TLSConfig.GetCertificate.
 			err = server.ServeTLS(l, "", "")
 		} else {
 			err = server.Serve(l)

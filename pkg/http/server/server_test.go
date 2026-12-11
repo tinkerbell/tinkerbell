@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,7 +276,7 @@ func TestServe_HTTPS(t *testing.T) {
 
 	cfg := NewConfig(func(c *Config) {
 		c.V4 = Listener{Addr: netip.MustParseAddr("127.0.0.1"), HTTPPort: httpPort, HTTPSPort: httpsPort, Enabled: true}
-		c.TLSCerts = []tls.Certificate{cert}
+		c.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -313,6 +315,61 @@ func TestServe_HTTPS(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after context cancellation")
+	}
+}
+
+// A client that connects by IP address sends no server name. crypto/tls then
+// skips GetCertificate if the config also sets Certificates, so this checks
+// that such a client gets a renewed certificate.
+func TestServeListener_HTTPSRenewedCertificateWithoutServerName(t *testing.T) {
+	oldCert, newCert := selfSignedCert(t), selfSignedCert(t)
+	var current atomic.Pointer[tls.Certificate]
+	current.Store(&oldCert)
+	cfg := NewConfig(func(c *Config) {
+		c.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if hello.ServerName != "" {
+				t.Errorf("client sent server name %q, want none", hello.ServerName)
+			}
+			return current.Load(), nil
+		}
+	})
+
+	// The listener accepts connections from here on, so the test doesn't have
+	// to wait for the server to start.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- cfg.serveListener(ctx, logr.Discard(), l, http.NotFoundHandler(), cfg.TLSConfig())
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Errorf("serveListener returned unexpected error: %v", err)
+		}
+	})
+
+	for _, tt := range []struct {
+		name string
+		cert *tls.Certificate
+	}{
+		{"before renewal", &oldCert},
+		{"after renewal", &newCert},
+	} {
+		current.Store(tt.cert)
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		conn, err := tls.DialWithDialer(dialer, "tcp", l.Addr().String(), &tls.Config{InsecureSkipVerify: true})
+		if err != nil {
+			t.Fatalf("TLS handshake %s failed: %v", tt.name, err)
+		}
+		served := conn.ConnectionState().PeerCertificates[0].Raw
+		conn.Close()
+		if !bytes.Equal(served, tt.cert.Certificate[0]) {
+			t.Errorf("server presented the wrong certificate %s", tt.name)
+		}
 	}
 }
 
