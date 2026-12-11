@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +40,20 @@ func newKeyPair(t *testing.T, serial int64) keyPair {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
+	return newKeyPairWithKey(t, serial, key)
+}
+
+func newRSAKeyPair(t *testing.T, serial int64) keyPair {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	return newKeyPairWithKey(t, serial, key)
+}
+
+func newKeyPairWithKey(t *testing.T, serial int64, key crypto.Signer) keyPair {
+	t.Helper()
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(serial),
 		Subject:      pkix.Name{CommonName: "tink-server"},
@@ -45,7 +63,7 @@ func newKeyPair(t *testing.T, serial int64) keyPair {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		t.Fatalf("create certificate: %v", err)
 	}
@@ -96,6 +114,26 @@ func serveGRPC(t *testing.T, r *certReloader) string {
 	return lis.Addr().String()
 }
 
+// serveHTTPS serves an HTTPS server on a loopback port, with the same TLS
+// config pkg/http/server builds from r, and returns its address.
+func serveHTTPS(t *testing.T, r *certReloader) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	// Not httptest: it adds its own certificate, which Go serves instead of
+	// GetCertificate when the client sends no server name.
+	hs := &http.Server{
+		Handler:           http.NotFoundHandler(),
+		TLSConfig:         &tls.Config{GetCertificate: r.GetCertificate, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() { _ = hs.ServeTLS(lis, "", "") }()
+	t.Cleanup(func() { _ = hs.Close() })
+	return lis.Addr().String()
+}
+
 // servedSerial makes a new TLS handshake with addr, verifying the server
 // against roots, and returns the serial number of the certificate it served.
 func servedSerial(t *testing.T, addr string, roots ...*x509.Certificate) int64 {
@@ -119,7 +157,7 @@ func servedSerial(t *testing.T, addr string, roots ...*x509.Certificate) int64 {
 func TestCertReloaderReloadsRenewedCertificate(t *testing.T) {
 	oldPair, newPair := newKeyPair(t, 1), newKeyPair(t, 2)
 	certFile, keyFile := keyPairFiles(t, oldPair)
-	r, err := newCertReloader(certFile, keyFile, time.Hour)
+	r, err := newCertReloader(certFile, keyFile, time.Hour, nil)
 	if err != nil {
 		t.Fatalf("newCertReloader() error = %v", err)
 	}
@@ -145,7 +183,7 @@ func TestCertReloaderReloadsRenewedCertificate(t *testing.T) {
 func TestCertReloaderReloadsChainChange(t *testing.T) {
 	leaf, intermediate := newKeyPair(t, 1), newKeyPair(t, 2)
 	certFile, keyFile := keyPairFiles(t, leaf)
-	r, err := newCertReloader(certFile, keyFile, time.Hour)
+	r, err := newCertReloader(certFile, keyFile, time.Hour, nil)
 	if err != nil {
 		t.Fatalf("newCertReloader() error = %v", err)
 	}
@@ -163,7 +201,7 @@ func TestCertReloaderReloadsChainChange(t *testing.T) {
 func TestCertReloaderRun(t *testing.T) {
 	oldPair, newPair := newKeyPair(t, 1), newKeyPair(t, 2)
 	certFile, keyFile := keyPairFiles(t, oldPair)
-	r, err := newCertReloader(certFile, keyFile, 10*time.Millisecond)
+	r, err := newCertReloader(certFile, keyFile, 10*time.Millisecond, nil)
 	if err != nil {
 		t.Fatalf("newCertReloader() error = %v", err)
 	}
@@ -237,7 +275,7 @@ func TestCertReloaderKeepsCertificateOnBadReload(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			certFile, keyFile := keyPairFiles(t, good)
-			r, err := newCertReloader(certFile, keyFile, time.Hour)
+			r, err := newCertReloader(certFile, keyFile, time.Hour, nil)
 			if err != nil {
 				t.Fatalf("newCertReloader() error = %v", err)
 			}
@@ -262,7 +300,7 @@ func TestCertReloaderKeepsCertificateOnBadReload(t *testing.T) {
 func TestCertReloaderKeepsCertificateWhenFilesMissing(t *testing.T) {
 	good := newKeyPair(t, 1)
 	certFile, keyFile := keyPairFiles(t, good)
-	r, err := newCertReloader(certFile, keyFile, time.Hour)
+	r, err := newCertReloader(certFile, keyFile, time.Hour, nil)
 	if err != nil {
 		t.Fatalf("newCertReloader() error = %v", err)
 	}
@@ -303,12 +341,104 @@ func TestNewCertReloaderErrors(t *testing.T) {
 			if tt.keyPEM != nil {
 				writeFile(t, keyFile, tt.keyPEM)
 			}
-			r, err := newCertReloader(certFile, keyFile, tt.interval)
+			r, err := newCertReloader(certFile, keyFile, tt.interval, nil)
 			if err == nil {
 				t.Fatal("newCertReloader() error = nil, want an error")
 			}
 			if r != nil {
 				t.Fatalf("newCertReloader() = %v, want nil on error", r)
+			}
+		})
+	}
+}
+
+func TestCertReloaderSharedByGRPCAndHTTPS(t *testing.T) {
+	oldPair, newPair := newKeyPair(t, 1), newKeyPair(t, 2)
+	certFile, keyFile := keyPairFiles(t, oldPair)
+	r, err := newCertReloader(certFile, keyFile, time.Hour, nil)
+	if err != nil {
+		t.Fatalf("newCertReloader() error = %v", err)
+	}
+	addrs := map[string]string{"gRPC": serveGRPC(t, r), "HTTPS": serveHTTPS(t, r)}
+	check := func(want int64, when string) {
+		t.Helper()
+		for name, addr := range addrs {
+			if got := servedSerial(t, addr, oldPair.cert, newPair.cert); got != want {
+				t.Errorf("%s served serial %s = %d, want %d", name, when, got, want)
+			}
+		}
+	}
+	check(1, "at startup")
+
+	writeFile(t, certFile, []byte("not a certificate"))
+	if _, err := r.reload(); err == nil {
+		t.Fatal("reload() error = nil, want an error for the bad pair")
+	}
+	check(1, "after bad reload")
+
+	writeFile(t, certFile, newPair.certPEM)
+	writeFile(t, keyFile, newPair.keyPEM)
+	if changed, err := r.reload(); !changed || err != nil {
+		t.Fatalf("reload() after renewal = %v, %v, want true, nil", changed, err)
+	}
+	check(2, "after renewal")
+}
+
+func TestCertReloaderOnLoad(t *testing.T) {
+	first, second := newKeyPair(t, 1), newKeyPair(t, 2)
+	certFile, keyFile := keyPairFiles(t, first)
+	var loaded []int64
+	onLoad := func(c tls.Certificate) {
+		leaf, err := x509.ParseCertificate(c.Certificate[0])
+		if err != nil {
+			t.Fatalf("parse loaded certificate: %v", err)
+		}
+		loaded = append(loaded, leaf.SerialNumber.Int64())
+	}
+	r, err := newCertReloader(certFile, keyFile, time.Hour, onLoad)
+	if err != nil {
+		t.Fatalf("newCertReloader() error = %v", err)
+	}
+	// Unchanged files and a bad pair load nothing, so onLoad isn't called.
+	if _, err := r.reload(); err != nil {
+		t.Fatalf("reload() of unchanged files error = %v", err)
+	}
+	writeFile(t, certFile, []byte("not a certificate"))
+	if _, err := r.reload(); err == nil {
+		t.Fatal("reload() error = nil, want an error for the bad pair")
+	}
+	writeFile(t, certFile, second.certPEM)
+	writeFile(t, keyFile, second.keyPEM)
+	if _, err := r.reload(); err != nil {
+		t.Fatalf("reload() after renewal error = %v", err)
+	}
+	if want := []int64{1, 2}; !slices.Equal(loaded, want) {
+		t.Fatalf("onLoad got serials %v, want %v", loaded, want)
+	}
+}
+
+func TestWarnIfNotRSA(t *testing.T) {
+	tests := map[string]struct {
+		pair      keyPair
+		wantLines int
+	}{
+		"RSA key":   {pair: newRSAKeyPair(t, 1), wantLines: 0},
+		"ECDSA key": {pair: newKeyPair(t, 1), wantLines: 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			cert, err := tls.X509KeyPair(tt.pair.certPEM, tt.pair.keyPEM)
+			if err != nil {
+				t.Fatalf("X509KeyPair() error = %v", err)
+			}
+			var lines []string
+			log := funcr.New(func(_, args string) { lines = append(lines, args) }, funcr.Options{})
+			warnIfNotRSA(log)(cert)
+			if len(lines) != tt.wantLines {
+				t.Fatalf("logged %q, want %d lines", lines, tt.wantLines)
+			}
+			if tt.wantLines > 0 && !strings.Contains(lines[0], "*ecdsa.PrivateKey") {
+				t.Errorf("logged %q, want the key type *ecdsa.PrivateKey", lines[0])
 			}
 		})
 	}

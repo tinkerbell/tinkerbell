@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"fmt"
@@ -31,6 +32,10 @@ type certReloader struct {
 
 	cert atomic.Pointer[tls.Certificate]
 
+	// onLoad, if set, is called with every certificate that loads, before it
+	// is served.
+	onLoad func(tls.Certificate)
+
 	// sums holds the SHA-256 of the certificate and key files cert was parsed
 	// from, so an unchanged pair is not parsed and logged again. A digest
 	// avoids keeping a second copy of the private key. Only reload uses it.
@@ -40,11 +45,14 @@ type certReloader struct {
 // newCertReloader returns a certReloader that serves the pair in certFile and
 // keyFile. It reads the files before returning, so a missing or invalid pair
 // fails startup instead of the first handshake.
-func newCertReloader(certFile, keyFile string, interval time.Duration) (*certReloader, error) {
+//
+// If onLoad is not nil, it is called with the first certificate before
+// newCertReloader returns, and with every changed certificate after that.
+func newCertReloader(certFile, keyFile string, interval time.Duration, onLoad func(tls.Certificate)) (*certReloader, error) {
 	if interval <= 0 {
 		return nil, fmt.Errorf("TLS reload interval must be positive, got %s", interval)
 	}
-	r := &certReloader{certFile: certFile, keyFile: keyFile, interval: interval}
+	r := &certReloader{certFile: certFile, keyFile: keyFile, interval: interval, onLoad: onLoad}
 	if _, err := r.reload(); err != nil {
 		return nil, err
 	}
@@ -106,7 +114,23 @@ func (r *certReloader) reload() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to load key pair from %s and %s: %w", r.certFile, r.keyFile, err)
 	}
+	if r.onLoad != nil {
+		r.onLoad(cert)
+	}
 	r.cert.Store(&cert)
 	r.sums = sums
 	return true, nil
+}
+
+// warnIfNotRSA returns a function that logs a warning when a certificate's key
+// isn't RSA. iPXE only supports RSA keys for TLS, so with any other key HTTPS
+// for iPXE binaries and scripts might not work. It is meant for
+// newCertReloader's onLoad, because a renewal can change the key type.
+// https://github.com/ipxe/ipxe/issues/1179
+func warnIfNotRSA(log logr.Logger) func(tls.Certificate) {
+	return func(cert tls.Certificate) {
+		if _, ok := cert.PrivateKey.(*rsa.PrivateKey); !ok {
+			log.Info("WARNING: iPXE only supports RSA certificates. HTTPS for Smee's iPXE binaries and scripts might not work", "certType", fmt.Sprintf("%T", cert.PrivateKey))
+		}
+	}
 }

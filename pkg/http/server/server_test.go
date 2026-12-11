@@ -274,7 +274,7 @@ func TestServe_HTTPS(t *testing.T) {
 
 	cfg := NewConfig(func(c *Config) {
 		c.V4 = Listener{Addr: netip.MustParseAddr("127.0.0.1"), HTTPPort: httpPort, HTTPSPort: httpsPort, Enabled: true}
-		c.TLSCerts = []tls.Certificate{cert}
+		c.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
