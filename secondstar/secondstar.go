@@ -89,34 +89,42 @@ func (c *Config) Start(ctx context.Context, log logr.Logger) error {
 
 		log.Info("starting ssh server", "addrPort", lis.Addr().String())
 
-		g.Go(func() error {
-			// gliderlabs/ssh clears the server's done channel when it registers a
-			// listener into an empty set, so a Shutdown that wins the race against
-			// Serve leaves Accept with nothing left to stop it.
-			if ctx.Err() != nil {
-				return lis.Close()
-			}
-
-			go func() {
-				<-ctx.Done()
-				log.Info("shutting down ssh server", "addrPort", lis.Addr().String())
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := server.Shutdown(shutdownCtx); err != nil {
-					log.Error(err, "error shutting down ssh server")
-				}
-				// Shutdown only closes listeners the server has registered.
-				_ = lis.Close()
-			}()
-
-			if err := server.Serve(lis); err != nil && !errors.Is(err, gssh.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-				return fmt.Errorf("failed to listen: %w", err)
-			}
-			return nil
-		})
+		g.Go(func() error { return serve(ctx, log, server, lis) })
 	}
 
 	return g.Wait()
+}
+
+// serve runs server on lis until ctx is done. Only ctx ending shuts the server
+// down on purpose, so a listener that closes while ctx is live is an error:
+// returning nil would leave the process running without this listener.
+func serve(ctx context.Context, log logr.Logger, server *gssh.Server, lis net.Listener) error {
+	addr := lis.Addr().String()
+	// gliderlabs/ssh clears the server's done channel when it registers a
+	// listener into an empty set, so a Shutdown that wins the race against
+	// Serve leaves Accept with nothing left to stop it.
+	if ctx.Err() != nil {
+		return lis.Close()
+	}
+
+	go func() {
+		<-ctx.Done()
+		log.Info("shutting down ssh server", "addrPort", addr)
+		// ctx is done by now, so only its values carry over.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Error(err, "error shutting down ssh server")
+		}
+		// Shutdown only closes listeners the server has registered.
+		_ = lis.Close()
+	}()
+
+	err := server.Serve(lis)
+	if ctx.Err() != nil && (errors.Is(err, gssh.ErrServerClosed) || errors.Is(err, net.ErrClosed)) {
+		return nil
+	}
+	return fmt.Errorf("ssh server on %s stopped: %w", addr, err)
 }
 
 func closeListeners(listeners []net.Listener) {
