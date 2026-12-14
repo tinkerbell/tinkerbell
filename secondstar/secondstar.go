@@ -32,6 +32,13 @@ type Config struct {
 	IPMITOOLPath string
 	IdleTimeout  time.Duration
 	Backend      Reader
+	// Readiness, when set, is told once every enabled listener is bound.
+	Readiness ReadyReporter
+}
+
+// ReadyReporter is told when the server can accept connections.
+type ReadyReporter interface {
+	Ready()
 }
 
 func (c *Config) Start(ctx context.Context, log logr.Logger) error {
@@ -75,6 +82,11 @@ func (c *Config) Start(ctx context.Context, log logr.Logger) error {
 	// One store for every family, so a session arriving over the other family
 	// attaches to the running SOL session instead of starting a second one.
 	handler := internal.Handler(log, internal.NewKeyValueStore(), c.IPMITOOLPath)
+	// A bound listener queues connections until Serve accepts them, so the
+	// server is reachable from here on.
+	if c.Readiness != nil {
+		c.Readiness.Ready()
+	}
 	pubkeyAuth := internal.PubkeyAuth(c.Backend, log)
 
 	g, ctx := errgroup.WithContext(ctx)
