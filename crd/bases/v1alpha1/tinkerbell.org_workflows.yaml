@@ -303,6 +303,16 @@ spec:
                                     image to be inserted into the virtual media, or
                                     empty to eject media.
                                   type: string
+                                slot:
+                                  description: |-
+                                    Slot, when set, is the Id of the BMC's VirtualMedia resource the action sets (for example
+                                    USB1 or VirtualMedia2), and every other slot is left as it is. An insert (mediaURL set)
+                                    ejects the slot's media, then inserts mediaURL into it; an eject (mediaURL empty) ejects
+                                    that slot alone. The slot must list the kind. Name a slot for each image to attach several
+                                    at once, in a known order, on a BMC whose slots each list several kinds (for example CD and
+                                    USBStick). Unset, an insert or an eject applies to every slot that lists the kind.
+                                  minLength: 1
+                                  type: string
                               required:
                               - kind
                               type: object
@@ -523,6 +533,16 @@ spec:
                                   description: mediaURL represents the URL of the
                                     image to be inserted into the virtual media, or
                                     empty to eject media.
+                                  type: string
+                                slot:
+                                  description: |-
+                                    Slot, when set, is the Id of the BMC's VirtualMedia resource the action sets (for example
+                                    USB1 or VirtualMedia2), and every other slot is left as it is. An insert (mediaURL set)
+                                    ejects the slot's media, then inserts mediaURL into it; an eject (mediaURL empty) ejects
+                                    that slot alone. The slot must list the kind. Name a slot for each image to attach several
+                                    at once, in a known order, on a BMC whose slots each list several kinds (for example CD and
+                                    USBStick). Unset, an insert or an eject applies to every slot that lists the kind.
+                                  minLength: 1
                                   type: string
                               required:
                               - kind

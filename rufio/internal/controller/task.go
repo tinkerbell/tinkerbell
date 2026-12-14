@@ -280,7 +280,19 @@ func (r *TaskReconciler) runTask(ctx context.Context, logger logr.Logger, task b
 	}
 
 	if task.VirtualMediaAction != nil {
-		ok, err := bmcClient.SetVirtualMedia(ctx, string(task.VirtualMediaAction.Kind), task.VirtualMediaAction.MediaURL)
+		kind, mediaURL := string(task.VirtualMediaAction.Kind), task.VirtualMediaAction.MediaURL
+		if slot := task.VirtualMediaAction.Slot; slot != "" {
+			ok, err := bmcClient.SetVirtualMediaSlot(ctx, slot, kind, mediaURL)
+			if err != nil {
+				return fmt.Errorf("failed to perform SetVirtualMediaSlot on slot %s: %w", slot, err)
+			}
+			md := bmcClient.GetMetadata()
+			logger.Info("virtual media slot set successfully", "slot", slot, "providersAttempted", md.ProvidersAttempted, "successfulProvider", md.SuccessfulProvider, "ok", ok)
+
+			return nil
+		}
+
+		ok, err := bmcClient.SetVirtualMedia(ctx, kind, mediaURL)
 		if err != nil {
 			return fmt.Errorf("failed to perform SetVirtualMedia: %w", err)
 		}

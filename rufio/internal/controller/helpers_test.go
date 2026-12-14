@@ -86,6 +86,10 @@ type testProvider struct {
 	ErrInventory    error
 	InventoryCalls  int
 
+	// VirtualMediaCalls records each SetVirtualMedia and SetVirtualMediaSlot call, as
+	// "<method> [<slot>] <kind> <mediaURL>", so tests can assert which one a Task used.
+	VirtualMediaCalls []string
+
 	// NetworkBootEnabledOK and ErrSetNetworkBootEnabled control the
 	// SetNetworkBootEnabled implementation below, used to test HTTPBootEnabled/PXEBootEnabled
 	// without a live BMC.
@@ -173,7 +177,13 @@ func (t *testProvider) BootDeviceSet(_ context.Context, _ string, _, _ bool) (ok
 	return t.BootdeviceOK, t.ErrBootDeviceSet
 }
 
-func (t *testProvider) SetVirtualMedia(_ context.Context, _ string, _ string) (ok bool, err error) {
+func (t *testProvider) SetVirtualMedia(_ context.Context, kind, mediaURL string) (ok bool, err error) {
+	t.VirtualMediaCalls = append(t.VirtualMediaCalls, "SetVirtualMedia "+kind+" "+mediaURL)
+	return t.VirtualMediaOK, t.ErrVirtualMediaInsert
+}
+
+func (t *testProvider) SetVirtualMediaSlot(_ context.Context, slot, kind, mediaURL string) (ok bool, err error) {
+	t.VirtualMediaCalls = append(t.VirtualMediaCalls, "SetVirtualMediaSlot "+slot+" "+kind+" "+mediaURL)
 	return t.VirtualMediaOK, t.ErrVirtualMediaInsert
 }
 
