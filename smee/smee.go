@@ -365,7 +365,10 @@ type TinkServer struct {
 }
 
 type TLS struct {
-	Certs []tls.Certificate
+	// GetCertificate returns the certificate to serve for a TLS handshake. It is
+	// called for every handshake, so it can return a renewed certificate
+	// without a restart. HTTPS is disabled when it is nil.
+	GetCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 }
 
 // NewConfig is a constructor for the Config struct. It will set default values for the Config struct.
