@@ -4,13 +4,26 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	bmclib "github.com/bmc-toolbox/bmclib/v2"
+	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
+	toolscache "k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/cache/informertest"
+	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllertest"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -152,6 +165,161 @@ func TestMachineReconcile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMachineEventFilter(t *testing.T) {
+	filter := controller.MachineEventFilter()
+
+	old := createMachine()
+	old.Generation = 1
+
+	statusOnly := old.DeepCopy()
+	statusOnly.SetCondition(bmc.Contactable, bmc.ConditionFalse, bmc.WithMachineConditionMessage("provider: ipmitool: timeout"))
+	statusOnly.Status.Power = bmc.Unknown
+
+	specChange := old.DeepCopy()
+	specChange.Generation = 2
+	specChange.Spec.Connection.Host = "10.0.0.2"
+
+	annotationChange := old.DeepCopy()
+	annotationChange.Annotations = map[string]string{"tinkerbell.org/refresh-inventory": "true"}
+
+	labelChange := old.DeepCopy()
+	labelChange.Labels = map[string]string{"rack": "a1"}
+
+	tests := map[string]struct {
+		newMachine *bmc.Machine
+		want       bool
+	}{
+		"status-only update is skipped": {newMachine: statusOnly, want: false},
+		"label-only update is skipped":  {newMachine: labelChange, want: false},
+		"spec update reconciles":        {newMachine: specChange, want: true},
+		"annotation update reconciles":  {newMachine: annotationChange, want: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := filter.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: tt.newMachine}); got != tt.want {
+				t.Fatalf("expected Update to return %v, got %v", tt.want, got)
+			}
+		})
+	}
+
+	t.Run("create reconciles", func(t *testing.T) {
+		if !filter.Create(event.CreateEvent{Object: old}) {
+			t.Fatal("expected Create to return true")
+		}
+	})
+
+	t.Run("delete reconciles", func(t *testing.T) {
+		if !filter.Delete(event.DeleteEvent{Object: old}) {
+			t.Fatal("expected Delete to return true")
+		}
+	})
+
+	t.Run("generic reconciles", func(t *testing.T) {
+		if !filter.Generic(event.GenericEvent{Object: old}) {
+			t.Fatal("expected Generic to return true")
+		}
+	})
+}
+
+// TestMachineControllerSkipsStatusUpdates runs the Machine controller and checks that a
+// status-only update doesn't contact the BMC. One worker handles updates in order, so if the
+// controller acted on the status update, its BMC would be contacted before the other one.
+func TestMachineControllerSkipsStatusUpdates(t *testing.T) {
+	const statusHost, annotatedHost = "10.0.0.1", "10.0.0.2"
+
+	statusMachine := createMachine()
+	statusMachine.Name = "status"
+	statusMachine.Spec.Connection.Host = statusHost
+
+	annotatedMachine := createMachine()
+	annotatedMachine.Name = "annotated"
+	annotatedMachine.Spec.Connection.Host = annotatedHost
+
+	client := newClientBuilder().WithObjects(statusMachine, annotatedMachine, createSecret()).Build()
+
+	contacted := make(chan string, 2)
+	connect := newTestClient(&testProvider{Powerstate: "on"})
+	bmcClient := func(ctx context.Context, log logr.Logger, host, username, password string, opts *controller.BMCOptions) (*bmclib.Client, error) {
+		contacted <- host
+		return connect(ctx, log, host, username, password, opts)
+	}
+
+	informer := &watchedInformer{
+		FakeInformer: controllertest.NewFakeInformer(controllertest.Synced),
+		watched:      make(chan struct{}),
+	}
+	mgr, err := ctrl.NewManager(&rest.Config{}, ctrl.Options{
+		Scheme:                 client.Scheme(),
+		Metrics:                metricsserver.Options{BindAddress: "0"},
+		HealthProbeBindAddress: "0",
+		NewCache: func(*rest.Config, cache.Options) (cache.Cache, error) {
+			return &informertest.FakeInformers{
+				Scheme: client.Scheme(),
+				InformersByGVK: map[schema.GroupVersionKind]toolscache.SharedIndexInformer{
+					bmc.GroupVersion.WithKind("Machine"): informer,
+				},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("creating manager: %v", err)
+	}
+
+	reconciler := controller.NewMachineReconciler(client, events.NewFakeRecorder(2), bmcClient, 0, 0, false)
+	// Controller names must be unique in a process, which go test -count breaks.
+	skipNameValidation := true
+	opts := ctrlcontroller.Options{MaxConcurrentReconciles: 1, SkipNameValidation: &skipNameValidation}
+	if err := reconciler.SetupWithManager(t.Context(), mgr, opts); err != nil {
+		t.Fatalf("setting up the Machine controller: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan error, 1)
+	go func() { stopped <- mgr.Start(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Errorf("running manager: %v", err)
+		}
+	}()
+
+	select {
+	case <-informer.watched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the controller never watched Machines")
+	}
+
+	statusUpdate := statusMachine.DeepCopy()
+	statusUpdate.Status.Power = bmc.Unknown
+	informer.Update(statusMachine, statusUpdate)
+
+	annotationUpdate := annotatedMachine.DeepCopy()
+	annotationUpdate.Annotations = map[string]string{"tinkerbell.org/refresh-inventory": "true"}
+	informer.Update(annotatedMachine, annotationUpdate)
+
+	select {
+	case got := <-contacted:
+		if got != annotatedHost {
+			t.Fatalf("expected only the annotated Machine's BMC %s to be contacted, got %s", annotatedHost, got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the annotated Machine was never reconciled")
+	}
+}
+
+// watchedInformer is a FakeInformer that closes watched once the controller has registered its
+// event handler, so a test can send events without racing with the controller's start.
+type watchedInformer struct {
+	*controllertest.FakeInformer
+	watched chan struct{}
+}
+
+func (i *watchedInformer) AddEventHandlerWithOptions(handler toolscache.ResourceEventHandler, opts toolscache.HandlerOptions) (toolscache.ResourceEventHandlerRegistration, error) {
+	defer close(i.watched)
+	return i.FakeInformer.AddEventHandlerWithOptions(handler, opts)
 }
 
 func createMachineWithRPC(secret *corev1.Secret) *bmc.Machine {
