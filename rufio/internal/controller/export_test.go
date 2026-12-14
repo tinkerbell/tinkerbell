@@ -16,6 +16,7 @@ var (
 	OutOfBandAttributes     = outOfBandAttributes
 	ToPowerState            = toPowerState
 	DisableConfigMapCache   = disableConfigMapCache
+	MachineEventFilter      = machineEventFilter
 )
 
 // ReconcileInventoryIfDueForTest exposes reconcileInventoryIfDue so tests can
