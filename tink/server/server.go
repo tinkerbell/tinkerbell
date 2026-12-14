@@ -34,6 +34,11 @@ func init() {
 	Registry.MustRegister(grpcServerMetrics)
 }
 
+// ReadyReporter is told when the server can accept connections.
+type ReadyReporter interface {
+	Ready()
+}
+
 type Config struct {
 	Backend grpcinternal.Backend
 	// V4 and V6 are the per-family listen addresses.
@@ -42,6 +47,8 @@ type Config struct {
 	Logger logr.Logger
 	Auto   AutoCapabilities
 	TLS    TLS
+	// Readiness, when set, is told once every enabled listener is bound.
+	Readiness ReadyReporter
 }
 
 type AutoCapabilities struct {
@@ -178,6 +185,11 @@ func (c *Config) Start(ctx context.Context, log logr.Logger) error {
 	}
 	if len(listeners) == 0 {
 		return errors.New("tink server has no enabled IPv4 or IPv6 listener")
+	}
+	// A bound listener queues connections until Serve accepts them, so the
+	// server is reachable from here on.
+	if c.Readiness != nil {
+		c.Readiness.Ready()
 	}
 
 	// Bounded by done so a Serve failure cannot leave this parked until the

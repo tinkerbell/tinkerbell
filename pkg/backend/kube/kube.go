@@ -186,6 +186,20 @@ func (b *Backend) Start(ctx context.Context) error {
 	return g.Wait()
 }
 
+// WaitForCacheSync blocks until Start has started the client-side cache and
+// every informer the cache holds has synced, or until ctx is done. It reports
+// whether they synced. Reads fail before the cache starts and wait while
+// their informer syncs, so a caller can hold back traffic until this returns
+// true.
+//
+// The cache holds an informer for each indexed type from NewBackend on. A
+// type read without an index, such as a Secret, gets its informer on first
+// read, so that read waits for it to sync. Rendered Hardware is not covered:
+// rendering finishes after the cache syncs.
+func (b *Backend) WaitForCacheSync(ctx context.Context) bool {
+	return b.cluster.GetCache().WaitForCacheSync(ctx)
+}
+
 func NewFileRestConfig(kubeconfigPath, namespace string) (*rest.Config, error) {
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
 	loadingRules.ExplicitPath = kubeconfigPath

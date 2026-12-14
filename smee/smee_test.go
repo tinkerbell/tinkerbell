@@ -281,12 +281,21 @@ func TestRunSyslogServer(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
+	bound := make(chan struct{})
 	go func() {
-		errCh <- runSyslogServer(ctx, logr.Discard(), addr)
+		errCh <- runSyslogServer(ctx, logr.Discard(), addr, func() { close(bound) })
 	}()
 
-	// Give the receiver a moment to bind, then cancel to trigger a clean stop.
-	time.Sleep(50 * time.Millisecond)
+	// Wait for the receiver to bind, then cancel to trigger a clean stop.
+	select {
+	case <-bound:
+	case err := <-errCh:
+		cancel()
+		t.Fatalf("runSyslogServer() returned before binding: %v", err)
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("runSyslogServer() did not bind")
+	}
 	cancel()
 
 	select {
@@ -302,7 +311,9 @@ func TestRunSyslogServer(t *testing.T) {
 func TestRunSyslogServer_startError(t *testing.T) {
 	// An unparseable bind address makes StartReceiver fail, so runSyslogServer
 	// should surface the error rather than block.
-	err := runSyslogServer(context.Background(), logr.Discard(), "not-a-valid-address")
+	err := runSyslogServer(context.Background(), logr.Discard(), "not-a-valid-address", func() {
+		t.Error("runSyslogServer() reported a bind for an invalid address")
+	})
 	if err == nil {
 		t.Error("runSyslogServer() expected error for invalid bind address, got nil")
 	}

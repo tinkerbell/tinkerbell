@@ -13,6 +13,8 @@ import (
 	"path"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"dario.cat/mergo"
@@ -169,6 +171,14 @@ type Config struct {
 	TinkServer TinkServer
 	// TLS is the configuration for TLS.
 	TLS TLS
+	// Readiness, when set, is told once every enabled DHCP, DHCPv6, TFTP and
+	// syslog socket is bound.
+	Readiness ReadyReporter
+}
+
+// ReadyReporter is told when Smee can receive packets.
+type ReadyReporter interface {
+	Ready()
 }
 
 // Bind is the per-family listen address shared with every other Tinkerbell
@@ -643,12 +653,13 @@ func (c *Config) newISOHandler(log logr.Logger, syslogHost, tinkServerGRPCAddr s
 // HTTP serving is handled externally by the HTTP server.
 // runSyslogServer starts the syslog receiver bound to addr and blocks until it
 // stops, returning any error encountered while starting or running it.
-func runSyslogServer(ctx context.Context, log logr.Logger, addr string) error {
+func runSyslogServer(ctx context.Context, log logr.Logger, addr string, bound func()) error {
 	r, err := syslog.StartReceiver(ctx, log, addr, 1)
 	if err != nil {
 		log.Error(err, "syslog server failure")
 		return err
 	}
+	bound()
 	<-r.Done()
 	if err := r.Err(); err != nil {
 		log.Error(err, "syslog server failure")
@@ -698,11 +709,25 @@ func (c *Config) Start(ctx context.Context, log logr.Logger) error {
 		return err
 	}
 
+	// Smee is ready once every service has bound its socket. A counter rather
+	// than a goroutine waiting on the services, which would never exit if one
+	// failed to bind.
+	var unbound atomic.Int64
+	unbound.Store(int64(len(services)))
+	bound := func() {
+		if unbound.Add(-1) == 0 {
+			c.reportReady()
+		}
+	}
+	if len(services) == 0 {
+		c.reportReady()
+	}
+
 	g, ctx := errgroup.WithContext(ctx)
 	for _, svc := range services {
 		log.Info("starting "+svc.name, svc.logKV...)
 		g.Go(func() error {
-			return svc.run(ctx)
+			return svc.run(ctx, sync.OnceFunc(bound))
 		})
 	}
 
@@ -713,12 +738,19 @@ func (c *Config) Start(ctx context.Context, log logr.Logger) error {
 	return nil
 }
 
+// reportReady tells Readiness, when set, that Smee is ready.
+func (c *Config) reportReady() {
+	if c.Readiness != nil {
+		c.Readiness.Ready()
+	}
+}
+
 // service is one listener ready to run, with everything that could fail already
-// resolved.
+// resolved. run calls bound once its socket is bound.
 type service struct {
 	name  string
 	logKV []any
-	run   func(context.Context) error
+	run   func(ctx context.Context, bound func()) error
 }
 
 func (c *Config) services(log logr.Logger) ([]service, error) {
@@ -736,8 +768,8 @@ func (c *Config) services(log logr.Logger) ([]service, error) {
 			services = append(services, service{
 				name:  "syslog server",
 				logKV: []any{"bindAddr", addr.String()},
-				run: func(ctx context.Context) error {
-					return runSyslogServer(ctx, log, addr.String())
+				run: func(ctx context.Context, bound func()) error {
+					return runSyslogServer(ctx, log, addr.String(), bound)
 				},
 			})
 		}
@@ -772,7 +804,10 @@ func (c *Config) services(log logr.Logger) ([]service, error) {
 			services = append(services, service{
 				name:  "tftp server",
 				logKV: []any{"bindAddr", addrPort.String()},
-				run:   tftpHandler.ListenAndServe,
+				run: func(ctx context.Context, bound func()) error {
+					tftpHandler.OnListen = bound
+					return tftpHandler.ListenAndServe(ctx)
+				},
 			})
 		}
 	}
@@ -789,12 +824,13 @@ func (c *Config) services(log logr.Logger) ([]service, error) {
 		services = append(services, service{
 			name:  "dhcp server",
 			logKV: []any{"bindAddr", dhcpAddrPort.String()},
-			run: func(ctx context.Context) error {
+			run: func(ctx context.Context, bound func()) error {
 				conn, err := server4.NewIPv4UDPConn(c.DHCP.BindInterface, net.UDPAddrFromAddrPort(dhcpAddrPort))
 				if err != nil {
 					return err
 				}
 				defer conn.Close()
+				bound()
 				ds := &server.DHCP{Logger: log, Conn: conn, Handlers: []server.Handler{dh}}
 
 				return ds.Serve(ctx)
@@ -815,9 +851,10 @@ func (c *Config) services(log logr.Logger) ([]service, error) {
 			services = append(services, service{
 				name:  "dhcpv6 server",
 				logKV: []any{"bindAddr", addr.String(), "bindInterface", bindInterface},
-				run: func(ctx context.Context) error {
+				run: func(ctx context.Context, bound func()) error {
 					ds := serverv6.NewServer(bindInterface, net.UDPAddrFromAddrPort(addr), dh)
 					ds.SetLogger(log)
+					ds.OnListen = bound
 					defer ds.Close()
 
 					return ds.Serve(ctx)

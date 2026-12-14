@@ -96,3 +96,46 @@ func (s *spySink) Info(int, string, ...any)       { s.called = true }
 func (s *spySink) Error(error, string, ...any)    { s.called = true }
 func (s *spySink) WithValues(...any) logr.LogSink { return s }
 func (s *spySink) WithName(string) logr.LogSink   { return s }
+
+// OnListen reports a bound socket, which Smee's readiness waits on.
+func TestServeCallsOnListenOnceBound(t *testing.T) {
+	probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback, Port: 0})
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable: %v", err)
+	}
+	addr := probe.LocalAddr().(*net.UDPAddr)
+	probe.Close()
+
+	listening := make(chan struct{})
+	s := NewServer("", addr, recordingHandler{})
+	s.OnListen = func() { close(listening) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx) }()
+
+	select {
+	case <-listening:
+	case err := <-done:
+		cancel()
+		t.Fatalf("Serve() = %v before calling OnListen", err)
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("Serve did not call OnListen")
+	}
+
+	if conn, err := net.ListenUDP("udp6", addr); err == nil {
+		conn.Close()
+		t.Error("the socket is free after OnListen, want it bound")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve() = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after its context was cancelled")
+	}
+}
