@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bmc-toolbox/bmclib/v2/constants"
 	common "github.com/bmc-toolbox/common"
 	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
@@ -28,6 +29,7 @@ func TestAttributesFromDevice(t *testing.T) {
 			Model:       "PowerEdge R750",
 			ProductName: "PowerEdge R750",
 			Serial:      "SYS-SERIAL-1",
+			Metadata:    map[string]string{constants.SystemUUIDMetadataKey: "0032331A-24D7-EC11-8000-3CECEFCEFEDA"},
 		},
 		BIOS: &common.BIOS{
 			Common: common.Common{
@@ -164,6 +166,9 @@ func TestAttributesFromDevice(t *testing.T) {
 	if got.Product == nil || got.Product.SerialNumber != "SYS-SERIAL-1" || got.Product.Name != "PowerEdge R750" {
 		t.Errorf("Product = %+v, want SerialNumber=SYS-SERIAL-1 Name=PowerEdge R750", got.Product)
 	}
+	if got.Product == nil || got.Product.UUID != "0032331A-24D7-EC11-8000-3CECEFCEFEDA" {
+		t.Errorf("Product.UUID = %+v, want the system UUID from the device metadata", got.Product)
+	}
 	if len(got.CPU.Sockets) != 1 {
 		t.Fatalf("len(CPU.Sockets) = %d, want 1 (nil entries must be skipped)", len(got.CPU.Sockets))
 	}
@@ -236,7 +241,7 @@ func TestProductStatusPostCode(t *testing.T) {
 
 // TestProductStatusPostCodeWithNoIdentityFields is a regression test: a driver
 // (e.g. asrockrack, when its FRU 'board' lookup fails) can report POST
-// diagnostics with no Vendor/Model/ProductName/Serial at all. productFromCommon
+// diagnostics with no Vendor/Model/ProductName/Serial at all. productFromDevice
 // must not drop the whole Product in that case — the POST code is the one thing
 // this mapping goes out of its way to preserve (see TestProductStatusPostCode).
 func TestProductStatusPostCodeWithNoIdentityFields(t *testing.T) {

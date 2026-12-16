@@ -1190,6 +1190,10 @@ spec:
                               state:
                                 type: string
                             type: object
+                          uuid:
+                            description: UUID is the system (SMBIOS) UUID as reported
+                              by the BMC.
+                            type: string
                           vendor:
                             type: string
                         type: object
@@ -1881,6 +1885,10 @@ spec:
                               state:
                                 type: string
                             type: object
+                          uuid:
+                            description: UUID is the system (SMBIOS) UUID as reported
+                              by the BMC.
+                            type: string
                           vendor:
                             type: string
                         type: object
