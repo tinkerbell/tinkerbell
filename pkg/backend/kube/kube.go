@@ -9,6 +9,8 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
@@ -92,6 +94,14 @@ func NewBackend(cfg Backend, opts ...cluster.Option) (*Backend, error) {
 	}
 
 	if err := bmc.AddToScheme(rs); err != nil {
+		return nil, err
+	}
+
+	if err := v1alpha2.AddToScheme(rs); err != nil {
+		return nil, err
+	}
+
+	if err := bmcv1alpha2.AddToScheme(rs); err != nil {
 		return nil, err
 	}
 

@@ -7,7 +7,8 @@ import (
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -26,10 +27,12 @@ const (
 
 var schemeBuilder = runtime.NewSchemeBuilder(
 	scheme.AddToScheme,
+	// The deprecated bmc Machine and Task, which only exist in v1alpha1.
 	bmc.AddToScheme,
-	// Needed so the Machine controller can read/write the linked Hardware object's
-	// status.attributes.outOfBand field.
-	tinkerbell.AddToScheme,
+	// Jobs.
+	bmcv2.AddToScheme,
+	// Hardware: its BMC connection, conditions and status.attributes.outOfBand.
+	v1alpha2.AddToScheme,
 )
 
 // DefaultScheme returns a scheme with all the types necessary for the Rufio controller.
@@ -94,12 +97,34 @@ func NewReconciler(c client.Client) *Reconciler {
 	}
 }
 
+// SetupWithManager sets up the Rufio controllers with the Manager:
+//   - Jobs, which run BMC operations;
+//   - the bmc Tasks, translated into the Jobs that run their actions;
+//   - the bmc Machines, polled for their power state and inventory;
+//   - Hardware with a BMC connection of its own, polled the same way;
+//   - the translation of bmc Machines into the Hardware that refers to them.
 func (r *Reconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, bmcClient ClientFunc, powerCheckInterval, inventoryRefreshInterval time.Duration, inventoryCollectionEnabled bool, opts ctrlcontroller.Options) error {
+	indexer := mgr.GetFieldIndexer()
+	if err := indexer.IndexField(ctx, &v1alpha2.Hardware{}, hardwareBMCRefIndexKey, hardwareBMCRefIndexFunc); err != nil {
+		return fmt.Errorf("unable to index Hardware by bmcRef: %w", err)
+	}
+	if err := indexer.IndexField(ctx, &v1alpha2.Hardware{}, hardwareMachineIndexKey, hardwareMachineIndexFunc); err != nil {
+		return fmt.Errorf("unable to index Hardware by translated Machine: %w", err)
+	}
+
 	if err := NewMachineReconciler(mgr.GetClient(), mgr.GetEventRecorder("machine-controller"), bmcClient, powerCheckInterval, inventoryRefreshInterval, inventoryCollectionEnabled).SetupWithManager(ctx, mgr, opts); err != nil {
 		return fmt.Errorf("unable to create Machines controller: %w", err)
 	}
 
-	if err := NewJobReconciler(mgr.GetClient(), mgr.GetAPIReader()).SetupWithManager(ctx, mgr, opts); err != nil {
+	if err := NewHardwareReconciler(mgr.GetClient(), mgr.GetEventRecorder("hardware-controller"), bmcClient, powerCheckInterval, inventoryRefreshInterval, inventoryCollectionEnabled).SetupWithManager(mgr, opts); err != nil {
+		return fmt.Errorf("unable to create Hardware controller: %w", err)
+	}
+
+	if err := NewMachineTranslationReconciler(mgr.GetClient()).SetupWithManager(mgr, opts); err != nil {
+		return fmt.Errorf("unable to create Machine translation controller: %w", err)
+	}
+
+	if err := NewJobReconciler(mgr.GetClient(), mgr.GetAPIReader(), bmcClient).SetupWithManager(ctx, mgr, opts); err != nil {
 		return fmt.Errorf("unable to create Jobs controller: %w", err)
 	}
 

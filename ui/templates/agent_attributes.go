@@ -267,7 +267,7 @@ func humanizeBytes(n int64) string {
 }
 
 // humanizeSpeedMbps formats a link speed in Mbps, switching to Gbps at 1000 and above.
-func humanizeSpeedMbps(speedMbps uint32) string {
+func humanizeSpeedMbps[T int32 | uint32](speedMbps T) string {
 	if speedMbps == 0 {
 		return ""
 	}

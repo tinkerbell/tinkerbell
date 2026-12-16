@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,8 +12,7 @@ import (
 
 	"github.com/bmc-toolbox/bmclib/v2"
 	"github.com/go-logr/logr"
-	"github.com/google/go-cmp/cmp"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmc "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 )
 
@@ -44,19 +41,17 @@ func TestTranslateDisableEtagMatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := controller.BMCOptions{
-				// httptest's certificate is not in the system trust store.
-				InsecureTLS: true,
-				ProviderOptions: &bmc.ProviderOptions{
-					Redfish: &bmc.RedfishOptions{
-						Port:             port,
-						UseBasicAuth:     true,
-						DisableEtagMatch: tt.disableEtagMatch,
-					},
+			basicAuth := true
+			// httptest's certificate is not in the system trust store.
+			conn := &bmc.Connection{Host: u.Hostname(), TLS: &bmc.TLS{VerificationDisabled: &basicAuth}, ProviderOptions: &bmc.ProviderOptions{
+				Redfish: &bmc.RedfishOptions{
+					Port:              int32(port),
+					UseBasicAuth:      &basicAuth,
+					EtagMatchDisabled: &tt.disableEtagMatch,
 				},
-			}
+			}}
 
-			o := append(opts.Translate(u.Hostname()), bmclib.WithLogger(logr.Discard()))
+			o := append(controller.Translate(conn, controller.Credentials{}), bmclib.WithLogger(logr.Discard()))
 			cl := bmclib.NewClient(u.Hostname(), "user", "pass", o...)
 			cl.Registry.Drivers = cl.Registry.For("gofish")
 
@@ -150,52 +145,4 @@ func (r *redfishSystem) resetIfMatch() (string, bool) {
 func writeJSON(w http.ResponseWriter, body string) {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(body))
-}
-
-// TestTranslateProviders checks that a Machine's providers are the only providers the bmclib
-// client registers, so Open connects to no others.
-func TestTranslateProviders(t *testing.T) {
-	tests := map[string]struct {
-		providers []bmc.ProviderName
-		want      []string
-	}{
-		"no providers uses every provider": {
-			want: bmclib.ProviderNames(),
-		},
-		"gofish only": {
-			providers: []bmc.ProviderName{"gofish"},
-			want:      []string{"gofish"},
-		},
-		"names are case insensitive": {
-			providers: []bmc.ProviderName{"GoFish", "intelamt"},
-			want:      []string{"gofish", "IntelAMT"},
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			opts := controller.BMCOptions{ProviderOptions: &bmc.ProviderOptions{Providers: tt.providers}}
-			o := append(opts.Translate("127.0.0.1"), bmclib.WithIpmitoolPath(fakeIpmitool(t)))
-			cl := bmclib.NewClient("127.0.0.1", "user", "pass", o...)
-
-			var got []string
-			for _, d := range cl.Registry.Drivers {
-				got = append(got, d.Name)
-			}
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("registered providers mismatch (-want +got):\n%s", diff)
-			}
-		})
-	}
-}
-
-// fakeIpmitool returns the path of an empty file, so bmclib registers its ipmitool provider
-// without the ipmitool binary installed. It is never run.
-func fakeIpmitool(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "ipmitool")
-	if err := os.WriteFile(path, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
 }

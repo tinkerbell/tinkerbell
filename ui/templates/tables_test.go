@@ -97,3 +97,32 @@ func TestWorkflowDisabledControlEnableAction(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusBadgeSucceeded(t *testing.T) {
+	for state, colour := range map[string]string{
+		"Succeeded": "tink-teal",
+		"Running":   "tink-yellow",
+		"Failed":    "red",
+	} {
+		var buf strings.Builder
+		if err := templates.StatusBadge(state).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), colour) {
+			t.Errorf("badge of %s = %s, want the %s colour", state, buf.String(), colour)
+		}
+	}
+}
+
+func TestTaskRefsTableNamesTheWorkflowTask(t *testing.T) {
+	var buf strings.Builder
+	refs := []templates.TaskRef{{Task: "partition", Name: "partition-disks", Namespace: "default"}, {Task: "reboot"}}
+	if err := templates.TaskRefsTable(refs, "/ui").Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{">partition<", `href="/ui/tasks/default/partition-disks"`, ">reboot<"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("table should contain %q", want)
+		}
+	}
+}

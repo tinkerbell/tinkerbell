@@ -10,72 +10,35 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
-	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/tink/internal/engine"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-var runtimescheme = runtime.NewScheme()
-
 // TestTime is a static time that can be used for testing.
 var TestTime = NewFrozenTimeUnix(1637361793)
 
-func init() {
-	_ = clientgoscheme.AddToScheme(runtimescheme)
-	_ = v1alpha1.AddToScheme(runtimescheme)
-}
-
-func GetFakeClientBuilder() *fake.ClientBuilder {
-	ensureTypeMeta := func(obj client.Object) {
-		if obj != nil {
-			gvks, _, _ := runtimescheme.ObjectKinds(obj)
-			if len(gvks) > 0 {
-				obj.GetObjectKind().SetGroupVersionKind(gvks[0])
-			}
-		}
+// renderCompatOf renders a Workflow created through v1alpha1, in v1alpha1 compatibility mode, and
+// returns it with the status the rendering wrote.
+func renderCompatOf(t *testing.T, r *Reconciler, wf *v1alpha1.Workflow) (*v1alpha2.Workflow, error) {
+	t.Helper()
+	w2 := v2Workflow(t, wf)
+	// The Workflow is in the cluster, where the global_timeout of the Template is recorded.
+	if err := r.client.Create(context.Background(), w2.DeepCopy()); err != nil {
+		t.Fatal(err)
 	}
-
-	return fake.NewClientBuilder().WithScheme(
-		runtimescheme,
-	).WithRuntimeObjects(
-		&v1alpha1.Hardware{}, &v1alpha1.Template{}, &v1alpha1.Workflow{},
-	).WithStatusSubresource(&v1alpha1.Hardware{}, &v1alpha1.Template{}, &v1alpha1.Workflow{}, &v1alpha1.WorkflowRuleSet{}).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Get: func(ctx context.Context, client client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-				err := client.Get(ctx, key, obj, opts...)
-				ensureTypeMeta(obj)
-				return err
-			},
-			SubResourceGet: func(ctx context.Context, client client.Client, subResource string, obj client.Object, subResourceObj client.Object, opts ...client.SubResourceGetOption) error {
-				err := client.SubResource(subResource).Get(ctx, obj, subResourceObj, opts...)
-				ensureTypeMeta(obj)
-				ensureTypeMeta(subResourceObj)
-				return err
-			},
-		})
-}
-
-type fakeReferences struct {
-	refs      map[string]any
-	err       error
-	gotHW     *string
-	rendered  *v1alpha1.Hardware
-	renderErr error
-}
-
-func (f fakeReferences) RenderedHardware(_ context.Context, hw *v1alpha1.Hardware) (*v1alpha1.Hardware, error) {
-	if f.rendered != nil || f.renderErr != nil {
-		return f.rendered, f.renderErr
+	if err := r.client.Get(context.Background(), client.ObjectKeyFromObject(w2), w2); err != nil {
+		t.Fatal(err)
 	}
-	return hw, nil
+	err := r.renderCompat(context.Background(), logr.Discard(), w2, metav1.NewTime(TestTime.Now()))
+	return w2, err
 }
 
 func TestProcessWorkflowRenderedHardware(t *testing.T) {
@@ -92,12 +55,12 @@ func TestProcessWorkflowRenderedHardware(t *testing.T) {
 		"not rendered": {references: fakeReferences{renderErr: errors.New("not rendered")}, wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := &Reconciler{client: GetFakeClientBuilder().WithObjects(stored, tpl).Build(), references: tt.references}
+			r := &Reconciler{client: GetFakeClientBuilder().WithObjects(v2(t, stored), tpl).Build(), references: tt.references}
 			wf := &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "workflow", Namespace: "default"}, Spec: v1alpha1.WorkflowSpec{HardwareRef: "machine1", TemplateRef: "debian", HardwareMap: map[string]string{"device_1": "agent"}}}
-			err := r.processWorkflow(context.Background(), logr.Discard(), wf)
+			w2, err := renderCompatOf(t, r, wf)
 			if tt.wantErr {
-				if err == nil || wf.Status.TemplateRendering != v1alpha1.TemplateRenderingFailed || len(wf.Status.Tasks) != 0 {
-					t.Fatalf("err = %v, status = %+v; want a retried rendering failure", err, wf.Status)
+				if c := condition(w2, v1alpha2.TemplateRenderedSuccess); err == nil || c == nil || c.Status != metav1.ConditionFalse || len(w2.Status.Tasks) != 0 {
+					t.Fatalf("err = %v, status = %+v; want a retried rendering failure", err, w2.Status)
 				}
 				return
 			}
@@ -105,18 +68,11 @@ func TestProcessWorkflowRenderedHardware(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := base64.StdEncoding.EncodeToString([]byte(*rendered.Spec.UserData))
-			if env := wf.Status.Tasks[0].Actions[0].Environment; env["LOWER"] != want || env["LEGACY"] != want {
+			if env := w2.Status.Tasks[0].Actions[0].Env; env["LOWER"] != want || env["LEGACY"] != want {
 				t.Fatalf("LOWER = %q, LEGACY = %q; want %q", env["LOWER"], env["LEGACY"], want)
 			}
 		})
 	}
-}
-
-func (f fakeReferences) ResolveReferences(_ context.Context, hw *v1alpha1.Hardware) (map[string]any, error) {
-	if f.gotHW != nil {
-		*f.gotHW = hw.Name
-	}
-	return f.refs, f.err
 }
 
 func TestProcessWorkflowReferences(t *testing.T) {
@@ -144,7 +100,7 @@ tasks:
 			var gotHW string
 			r := &Reconciler{
 				client: GetFakeClientBuilder().WithObjects(
-					&v1alpha1.Hardware{ObjectMeta: metav1.ObjectMeta{Name: "machine1", Namespace: "default"}},
+					v2(t, &v1alpha1.Hardware{ObjectMeta: metav1.ObjectMeta{Name: "machine1", Namespace: "default"}}),
 					&v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &tpl}},
 				).Build(),
 				references: fakeReferences{refs: tt.refs, err: tt.err, gotHW: &gotHW},
@@ -154,20 +110,21 @@ tasks:
 				Spec:       v1alpha1.WorkflowSpec{TemplateRef: "debian", HardwareRef: "machine1", HardwareMap: map[string]string{"device_1": "aa"}},
 			}
 
-			err := r.processWorkflow(context.Background(), logr.Discard(), wf)
+			w2, err := renderCompatOf(t, r, wf)
 			if gotHW != "machine1" {
 				t.Errorf("resolver got Hardware %q, want machine1", gotHW)
 			}
 			if tt.wantMsg != "" {
-				if err == nil || len(wf.Status.Conditions) == 0 || !strings.Contains(wf.Status.Conditions[0].Message, tt.wantMsg) {
-					t.Fatalf("err = %v, conditions = %+v, want message containing %q", err, wf.Status.Conditions, tt.wantMsg)
+				c := condition(w2, v1alpha2.TemplateRenderedSuccess)
+				if err == nil || c == nil || !strings.Contains(c.Message, tt.wantMsg) {
+					t.Fatalf("err = %v, condition = %+v, want message containing %q", err, c, tt.wantMsg)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := wf.Status.Tasks[0].Actions[0].Image; got != tt.wantImage {
+			if got := w2.Status.Tasks[0].Actions[0].Image; got != tt.wantImage {
 				t.Errorf("image = %q, want %q", got, tt.wantImage)
 			}
 		})
@@ -195,14 +152,15 @@ func TestProcessWorkflowHardwareIntegers(t *testing.T) {
 	}
 	text := strings.Replace(minimalTemplate, "IMG_URL:", "BYTES: '{{ .hardware.status.attributes.inBand.memory.totalBytes }}'\n          EIGHT: '{{ eq .hardware.status.attributes.inBand.cpu.totalCores 8 }}'\n          IMG_URL:", 1)
 	r := &Reconciler{
-		client:     GetFakeClientBuilder().WithObjects(hw, &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &text}}).Build(),
+		client:     GetFakeClientBuilder().WithObjects(v2(t, hw), &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &text}}).Build(),
 		references: fakeReferences{},
 	}
 	wf := &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "workflow", Namespace: "default"}, Spec: v1alpha1.WorkflowSpec{HardwareRef: "machine1", TemplateRef: "debian", HardwareMap: map[string]string{"device_1": "agent"}}}
-	if err := r.processWorkflow(context.Background(), logr.Discard(), wf); err != nil {
+	w2, err := renderCompatOf(t, r, wf)
+	if err != nil {
 		t.Fatal(err)
 	}
-	env := wf.Status.Tasks[0].Actions[0].Environment
+	env := w2.Status.Tasks[0].Actions[0].Env
 	if env["BYTES"] != "9007199254740993" || env["EIGHT"] != valueTrue {
 		t.Fatalf("BYTES = %q, EIGHT = %q; want 9007199254740993, true", env["BYTES"], env["EIGHT"])
 	}
@@ -211,13 +169,13 @@ func TestProcessWorkflowHardwareIntegers(t *testing.T) {
 func TestProcessWorkflowHardwareConversionFailure(t *testing.T) {
 	hw := &v1alpha1.Hardware{ObjectMeta: metav1.ObjectMeta{Name: "machine1", Namespace: "default"}}
 	tpl := &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &minimalTemplate}}
-	c := fake.NewClientBuilder().WithScheme(runtimescheme).WithObjects(hw, tpl).WithInterceptorFuncs(interceptor.Funcs{
+	c := fake.NewClientBuilder().WithScheme(runtimescheme).WithObjects(v2(t, hw), tpl).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if err := c.Get(ctx, key, obj, opts...); err != nil {
 				return err
 			}
 			// Set after Get because the fake client cannot store FieldsV1 that is not valid JSON.
-			if h, ok := obj.(*v1alpha1.Hardware); ok {
+			if h, ok := obj.(*v1alpha2.Hardware); ok {
 				h.ManagedFields = []metav1.ManagedFieldsEntry{{FieldsV1: &metav1.FieldsV1{Raw: []byte("invalid")}}}
 			}
 			return nil
@@ -225,11 +183,13 @@ func TestProcessWorkflowHardwareConversionFailure(t *testing.T) {
 	}).Build()
 	r := &Reconciler{client: c, references: fakeReferences{}}
 	wf := &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "workflow", Namespace: "default"}, Spec: v1alpha1.WorkflowSpec{HardwareRef: "machine1", TemplateRef: "debian"}}
-	if err := r.processWorkflow(context.Background(), logr.Discard(), wf); err == nil || !strings.Contains(err.Error(), "convert hardware template data") {
+	w2, err := renderCompatOf(t, r, wf)
+	if err == nil || !strings.Contains(err.Error(), "convert hardware template data") {
 		t.Fatalf("err = %v, want conversion failure", err)
 	}
-	if wf.Status.TemplateRendering != v1alpha1.TemplateRenderingFailed || len(wf.Status.Tasks) != 0 || len(wf.Status.Conditions) != 1 || !strings.Contains(wf.Status.Conditions[0].Message, "error converting hardware template data") {
-		t.Fatalf("conversion failure must not continue with empty data or publish tasks: %+v", wf.Status)
+	cond := condition(w2, v1alpha2.TemplateRenderedSuccess)
+	if cond == nil || cond.Status != metav1.ConditionFalse || len(w2.Status.Tasks) != 0 || !strings.Contains(cond.Message, "error converting hardware template data") {
+		t.Fatalf("conversion failure must not continue with empty data or publish tasks: %+v", w2.Status)
 	}
 }
 
@@ -280,952 +240,165 @@ tasks:
           VENDOR_DATA: {{ .Hardware.VendorData }}
           METADATA: {{ .Hardware.Metadata.State }}`
 
-func TestHandleHardwareAllowPXE(t *testing.T) {
-	tests := map[string]struct {
-		OriginalHardware *v1alpha1.Hardware
-		WantHardware     *v1alpha1.Hardware
-		WantError        error
-		AllowPXE         bool
+// compatSeed is a Workflow created through v1alpha1, with its Template and Hardware.
+func compatSeed(t *testing.T, tpl *string, hardwareRef string) []client.Object {
+	t.Helper()
+	objs := []client.Object{
+		v2(t, &v1alpha1.Hardware{
+			ObjectMeta: metav1.ObjectMeta{Name: "machine1", Namespace: "default"},
+			Spec: v1alpha1.HardwareSpec{
+				UserData: toPtr("user-data"), VendorData: toPtr("vendor-data"),
+				Metadata: &v1alpha1.HardwareMetadata{State: "active"},
+				Disks:    []v1alpha1.Disk{{Device: "/dev/nvme0n1"}},
+				Interfaces: []v1alpha1.Interface{{
+					Netboot: &v1alpha1.Netboot{AllowPXE: valueToPointer(true), AllowWorkflow: valueToPointer(true)},
+					DHCP:    &v1alpha1.DHCP{Arch: "x86_64", Hostname: "sm01", MAC: "3c:ec:ef:4c:4f:54", UEFI: true},
+				}},
+			},
+		}),
+		v2(t, &v1alpha1.Workflow{
+			ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"},
+			Spec: v1alpha1.WorkflowSpec{
+				TemplateRef: "debian", HardwareRef: hardwareRef,
+				HardwareMap: map[string]string{"device_1": "3c:ec:ef:4c:4f:54"},
+			},
+		}),
+	}
+	if tpl != nil {
+		objs = append(objs, &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: tpl}})
+	}
+	return objs
+}
+
+func TestReconcile(t *testing.T) {
+	malformed := "version: \"0.1\"\n\t\tname: debian\nglobal_timeout: 1800\ntasks:\n\t- name: \"os-installation\"\n\t\tworker: \"{{.device_1}}\""
+	cases := []struct {
+		name    string
+		tpl     *string
+		ref     string
+		missing bool
+		wantErr string
+		// check inspects the Workflow after the reconcile.
+		check func(t *testing.T, wf *v1alpha2.Workflow)
 	}{
-		"before workflow": {
-			OriginalHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "machine1",
-					Namespace:       "default",
-					ResourceVersion: "1000",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							DHCP: &v1alpha1.DHCP{
-								MAC: "3c:ec:ef:4c:4f:54",
-							},
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(false),
-							},
-						},
+		{name: "DoesNotExist", missing: true},
+		{
+			name: "NewWorkflow", tpl: &minimalTemplate, ref: "machine1",
+			check: func(t *testing.T, wf *v1alpha2.Workflow) {
+				t.Helper()
+				if c := condition(wf, v1alpha2.TemplateRenderedSuccess); c == nil || c.Status != metav1.ConditionTrue || c.Reason != engine.ReasonRendered {
+					t.Errorf("TemplateRenderedSuccess = %+v, want True/%s", c, engine.ReasonRendered)
+				}
+				if c := condition(wf, v1alpha2.WorkflowConditionSucceeded); c == nil || c.Status != metav1.ConditionUnknown {
+					t.Errorf("Succeeded = %+v, want Unknown", c)
+				}
+				if wf.Annotations[annotationGlobalTimeout] != "1800" {
+					t.Errorf("global timeout annotation = %q, want 1800", wf.Annotations[annotationGlobalTimeout])
+				}
+				want := []v1alpha2.ActionStatus{{
+					Action: v1alpha2.Action{
+						Name: "stream-debian-image", Image: "quay.io/tinkerbell-actions/image2disk:v1.0.0", TimeoutSeconds: valueToPointer(int64(600)),
+						Env:     map[string]string{"COMPRESSED": valueTrue, "DEST_DISK": "/dev/nvme0n1", "IMG_URL": "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz"},
+						Volumes: []v1alpha2.Volume{"/dev:/dev", "/dev/console:/dev/console", "/lib/firmware:/lib/firmware:ro"},
 					},
-				},
+					State: v1alpha2.ActionStatePending,
+				}}
+				if len(wf.Status.Tasks) != 1 {
+					t.Fatalf("tasks = %+v", wf.Status.Tasks)
+				}
+				task := wf.Status.Tasks[0]
+				if task.Name != "os-installation" || task.AgentID != "3c:ec:ef:4c:4f:54" || task.State != v1alpha2.WorkflowTaskStateWaitingForAgent {
+					t.Errorf("task = %+v, want os-installation waiting for its Agent", task)
+				}
+				if d := cmp.Diff(want, task.Actions, ignoreIDs); d != "" {
+					t.Errorf("actions (-want +got):\n%s", d)
+				}
 			},
-			WantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "machine1",
-					Namespace:       "default",
-					ResourceVersion: "1001",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							DHCP: &v1alpha1.DHCP{
-								MAC: "3c:ec:ef:4c:4f:54",
-							},
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(true),
-							},
-						},
-					},
-				},
-			},
-			AllowPXE: true,
 		},
-		"after workflow": {
-			OriginalHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "machine1",
-					Namespace:       "default",
-					ResourceVersion: "1000",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							DHCP: &v1alpha1.DHCP{
-								MAC: "3c:ec:ef:4c:4f:54",
-							},
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(true),
-							},
-						},
-					},
-				},
-			},
-			WantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "machine1",
-					Namespace:       "default",
-					ResourceVersion: "1001",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							DHCP: &v1alpha1.DHCP{
-								MAC: "3c:ec:ef:4c:4f:54",
-							},
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(false),
-							},
-						},
-					},
-				},
+		{name: "MalformedWorkflow", tpl: &malformed, ref: "machine1", wantErr: "found character that cannot start any token", check: renderFailedCheck},
+		{name: "MissingTemplate", ref: "machine1", wantErr: "no template found: name=debian; namespace=default", check: renderFailedCheck},
+		{name: "ErrorGettingHardwareRef", tpl: &minimalTemplate, ref: "i_dont_exist", wantErr: "hardware not found: name=i_dont_exist; namespace=default", check: renderFailedCheck},
+		{
+			name: "SuccessWithHardwareRef", tpl: &templateWithDiskTemplate, ref: "machine1",
+			check: func(t *testing.T, wf *v1alpha2.Workflow) {
+				t.Helper()
+				if len(wf.Status.Tasks) != 1 || len(wf.Status.Tasks[0].Actions) != 2 {
+					t.Fatalf("tasks = %+v, want one with two actions", wf.Status.Tasks)
+				}
+				a := wf.Status.Tasks[0].Actions
+				if d := cmp.Diff(map[string]string{"USER_DATA": "user-data", "VENDOR_DATA": "vendor-data", "METADATA": "active"}, a[1].Env); d != "" {
+					t.Errorf("env (-want +got):\n%s", d)
+				}
+				if a[0].Env["DEST_DISK"] != "/dev/nvme0n1" {
+					t.Errorf("DEST_DISK = %q, want /dev/nvme0n1", a[0].Env["DEST_DISK"])
+				}
 			},
 		},
 	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			fakeClient := GetFakeClientBuilder().WithRuntimeObjects(tt.OriginalHardware).Build()
-			wf := &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "workflow1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "machine1",
-				},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kc := GetFakeClientBuilder()
+			if !tc.missing {
+				kc = kc.WithObjects(compatSeed(t, tc.tpl, tc.ref)...)
 			}
-			err := setAllowPXE(context.Background(), fakeClient, wf, nil, tt.AllowPXE, withDuration(func() time.Duration { return 0 }))
-
-			got := &v1alpha1.Hardware{}
-			if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tt.OriginalHardware), got); err != nil {
-				t.Fatalf("failed to get hardware after update: %v", err)
+			r := &Reconciler{client: kc.Build(), nowFunc: TestTime.Now, references: fakeReferences{}}
+			key := types.NamespacedName{Name: "debian", Namespace: "default"}
+			if tc.missing {
+				key.Name = "notreal"
 			}
-			if diff := cmp.Diff(tt.WantError, err, cmp.Comparer(func(a, b error) bool {
-				return a.Error() == b.Error()
-			})); diff != "" {
-				t.Errorf("error type: %T", err)
-				t.Fatalf("unexpected error diff: %s", diff)
+			res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
 			}
-
-			if diff := cmp.Diff(tt.WantHardware, got); diff != "" {
-				t.Fatalf("unexpected hardware diff: %s", diff)
+			if res != (reconcile.Result{}) {
+				t.Errorf("result = %+v, want none", res)
 			}
+			if tc.missing {
+				return
+			}
+			got := &v1alpha2.Workflow{}
+			if err := r.client.Get(context.Background(), key, got); err != nil {
+				t.Fatal(err)
+			}
+			tc.check(t, got)
 		})
 	}
 }
 
-func TestReconcile(t *testing.T) {
-	cases := []struct {
-		name         string
-		seedTemplate *v1alpha1.Template
-		seedWorkflow *v1alpha1.Workflow
-		seedHardware *v1alpha1.Hardware
-		req          reconcile.Request
-		want         reconcile.Result
-		wantWflow    *v1alpha1.Workflow
-		wantErr      error
-	}{
-		{
-			name: "DoesNotExist",
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "notreal",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "999",
-				},
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-			},
-			wantErr: nil,
-		},
-		{
-			name: "NewWorkflow",
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.TemplateSpec{
-					Data: &minimalTemplate,
-				},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{},
-			},
-			seedHardware: &v1alpha1.Hardware{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "machine1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE:      &[]bool{true}[0],
-								AllowWorkflow: &[]bool{true}[0],
-							},
-							DHCP: &v1alpha1.DHCP{
-								Arch:     "x86_64",
-								Hostname: "sm01",
-								IP: &v1alpha1.IP{
-									Address: "172.16.10.100",
-									Gateway: "172.16.10.1",
-									Netmask: "255.255.255.0",
-								},
-								LeaseTime:   86400,
-								MAC:         "3c:ec:ef:4c:4f:54",
-								NameServers: []string{},
-								UEFI:        true,
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "debian",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					AgentID:           "3c:ec:ef:4c:4f:54",
-					State:             v1alpha1.WorkflowStatePending,
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					Conditions: []v1alpha1.WorkflowCondition{
-						{Type: v1alpha1.TemplateRenderedSuccess, Status: metav1.ConditionTrue, Reason: reasonComplete, Message: "template rendered successfully"},
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							Name: "os-installation",
-
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 600,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr: nil,
-		},
-		{
-			name: "MalformedWorkflow",
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.TemplateSpec{
-					Data: &[]string{`version: "0.1"
-					name: debian
-global_timeout: 1800
-tasks:
-	- name: "os-installation"
-		worker: "{{.device_1}}"`}[0],
-				},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{},
-			},
-			seedHardware: &v1alpha1.Hardware{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "machine1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE:      &[]bool{true}[0],
-								AllowWorkflow: &[]bool{true}[0],
-							},
-							DHCP: &v1alpha1.DHCP{
-								Arch:     "x86_64",
-								Hostname: "sm01",
-								IP: &v1alpha1.IP{
-									Address: "172.16.10.100",
-									Gateway: "172.16.10.1",
-									Netmask: "255.255.255.0",
-								},
-								LeaseTime:   86400,
-								MAC:         "3c:ec:ef:4c:4f:54",
-								NameServers: []string{},
-								UEFI:        true,
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "debian",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:         v1alpha1.WorkflowStatePending,
-					GlobalTimeout: 1800,
-					Tasks: []v1alpha1.Task{
-						{
-							Name: "os-installation",
-
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 600,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr: errors.New("found character that cannot start any token"),
-		},
-		{
-			name: "MissingTemplate",
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "dummy",
-					Namespace: "default",
-				},
-				Spec:   v1alpha1.TemplateSpec{},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian", // doesn't exist
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{},
-			},
-			seedHardware: &v1alpha1.Hardware{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "machine1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE:      &[]bool{true}[0],
-								AllowWorkflow: &[]bool{true}[0],
-							},
-							DHCP: &v1alpha1.DHCP{
-								Arch:     "x86_64",
-								Hostname: "sm01",
-								IP: &v1alpha1.IP{
-									Address: "172.16.10.100",
-									Gateway: "172.16.10.1",
-									Netmask: "255.255.255.0",
-								},
-								LeaseTime:   86400,
-								MAC:         "3c:ec:ef:4c:4f:54",
-								NameServers: []string{},
-								UEFI:        true,
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "999",
-				},
-			},
-			wantErr: errors.New("no template found: name=debian; namespace=default"),
-		},
-		{
-			name: "TimedOutWorkflow",
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.TemplateSpec{
-					Data: &minimalTemplate,
-				},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:               v1alpha1.WorkflowStateRunning,
-					GlobalTimeout:       50,
-					GlobalExecutionStop: TestTime.MetaV1BeforeSec(60),
-					Tasks: []v1alpha1.Task{
-						{
-							Name:    "os-installation",
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 10,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State:          v1alpha1.WorkflowStateRunning,
-									ExecutionStart: TestTime.MetaV1BeforeSec(120),
-									ExecutionStop:  TestTime.MetaV1BeforeSec(60),
-								},
-							},
-						},
-					},
-				},
-			},
-			seedHardware: &v1alpha1.Hardware{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "machine1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE:      &[]bool{true}[0],
-								AllowWorkflow: &[]bool{true}[0],
-							},
-							DHCP: &v1alpha1.DHCP{
-								Arch:     "x86_64",
-								Hostname: "sm01",
-								IP: &v1alpha1.IP{
-									Address: "172.16.10.100",
-									Gateway: "172.16.10.1",
-									Netmask: "255.255.255.0",
-								},
-								LeaseTime:   86400,
-								MAC:         "3c:ec:ef:4c:4f:54",
-								NameServers: []string{},
-								UEFI:        true,
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "debian",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:               v1alpha1.WorkflowStateTimeout,
-					GlobalTimeout:       50,
-					GlobalExecutionStop: TestTime.MetaV1BeforeSec(60),
-					Tasks: []v1alpha1.Task{
-						{
-							Name:    "os-installation",
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 10,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State:          v1alpha1.WorkflowStateRunning,
-									ExecutionStart: TestTime.MetaV1BeforeSec(120),
-									ExecutionStop:  TestTime.MetaV1BeforeSec(60),
-									Message:        "",
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr: nil,
-		},
-		{
-			name: "ErrorGettingHardwareRef",
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.TemplateSpec{
-					Data: &minimalTemplate,
-				},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareRef: "i_dont_exist",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "debian",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:         v1alpha1.WorkflowStatePending,
-					GlobalTimeout: 1800,
-					Tasks: []v1alpha1.Task{
-						{
-							Name: "os-installation",
-
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 600,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr: errors.New("hardware not found: name=i_dont_exist; namespace=default"),
-		},
-		{
-			name: "SuccessWithHardwareRef",
-			seedHardware: &v1alpha1.Hardware{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Hardware",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "machine1",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					References: map[string]v1alpha1.Reference{
-						"hw": {
-							Name:      "machine1",
-							Namespace: "default",
-							Group:     "tinkerbell.org",
-							Version:   "v1alpha1",
-							Resource:  "hardware",
-						},
-					},
-					Disks: []v1alpha1.Disk{
-						{Device: "/dev/nvme0n1"},
-					},
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE:      &[]bool{true}[0],
-								AllowWorkflow: &[]bool{true}[0],
-							},
-							DHCP: &v1alpha1.DHCP{
-								Arch:     "x86_64",
-								Hostname: "sm01",
-								IP: &v1alpha1.IP{
-									Address: "172.16.10.100",
-									Gateway: "172.16.10.1",
-									Netmask: "255.255.255.0",
-								},
-								LeaseTime:   86400,
-								MAC:         "3c:ec:ef:4c:4f:54",
-								NameServers: []string{},
-								UEFI:        true,
-							},
-						},
-					},
-					UserData:   valueToPointer("user-data"),
-					Metadata:   &v1alpha1.HardwareMetadata{State: "active"},
-					VendorData: valueToPointer("vendor-data"),
-				},
-			},
-			seedTemplate: &v1alpha1.Template{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Template",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.TemplateSpec{
-					Data: &templateWithDiskTemplate,
-				},
-				Status: v1alpha1.TemplateStatus{},
-			},
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "debian",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareRef: "machine1",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "debian",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "debian",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "debian",
-					HardwareRef: "machine1",
-					HardwareMap: map[string]string{
-						"device_1": "3c:ec:ef:4c:4f:54",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					AgentID:           "3c:ec:ef:4c:4f:54",
-					State:             v1alpha1.WorkflowStatePending,
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					Conditions: []v1alpha1.WorkflowCondition{
-						{Type: v1alpha1.TemplateRenderedSuccess, Status: metav1.ConditionTrue, Reason: reasonComplete, Message: "template rendered successfully"},
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							Name: "os-installation",
-
-							AgentID: "3c:ec:ef:4c:4f:54",
-							Volumes: []string{
-								"/dev:/dev",
-								"/dev/console:/dev/console",
-								"/lib/firmware:/lib/firmware:ro",
-							},
-							Actions: []v1alpha1.Action{
-								{
-									Name:    "stream-debian-image",
-									Image:   "quay.io/tinkerbell-actions/image2disk:v1.0.0",
-									Timeout: 600,
-									Environment: map[string]string{
-										"COMPRESSED": valueTrue,
-										"DEST_DISK":  "/dev/nvme0n1",
-										"IMG_URL":    "http://10.1.1.11:8080/debian-10-openstack-amd64.raw.gz",
-									},
-									State: v1alpha1.WorkflowStatePending,
-								},
-								{
-									Name:    "action to test templating",
-									Image:   "alpine",
-									Timeout: 600,
-									Environment: map[string]string{
-										"USER_DATA":   "user-data",
-										"VENDOR_DATA": "vendor-data",
-										"METADATA":    "active",
-									},
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr: nil,
-		},
+// renderFailedCheck checks the Workflow recorded why it did not render, and published no tasks.
+func renderFailedCheck(t *testing.T, wf *v1alpha2.Workflow) {
+	t.Helper()
+	c := condition(wf, v1alpha2.TemplateRenderedSuccess)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != v1alpha2.ReasonRenderFailed {
+		t.Errorf("TemplateRenderedSuccess = %+v, want False/%s", c, v1alpha2.ReasonRenderFailed)
 	}
+	if len(wf.Status.Tasks) != 0 || engine.Started(wf) {
+		t.Errorf("a Workflow that cannot render has no tasks and has not started: %+v", wf.Status)
+	}
+}
 
-	for _, tc := range cases {
-		kc := GetFakeClientBuilder()
-		if tc.seedHardware != nil {
-			kc = kc.WithObjects(tc.seedHardware)
-		}
-		if tc.seedTemplate != nil {
-			kc = kc.WithObjects(tc.seedTemplate)
-		}
-		if tc.seedWorkflow != nil {
-			kc = kc.WithObjects(tc.seedWorkflow)
-			kc = kc.WithStatusSubresource(tc.seedWorkflow)
-		}
-		controller := &Reconciler{
-			client:     kc.Build(),
-			nowFunc:    TestTime.Now,
-			references: fakeReferences{},
-		}
-
-		t.Run(tc.name, func(t *testing.T) {
-			got, gotErr := controller.Reconcile(context.Background(), tc.req)
-			if gotErr != nil {
-				if tc.wantErr == nil {
-					t.Errorf(`Got unexpected error: %v"`, gotErr)
-				} else if !strings.Contains(gotErr.Error(), tc.wantErr.Error()) {
-					t.Errorf(`Got unexpected error: got "%v" wanted "%v"`, gotErr, tc.wantErr)
-				}
-				return
-			}
-			if gotErr == nil && tc.wantErr != nil {
-				t.Errorf("Missing expected error: %v", tc.wantErr)
-				return
-			}
-			if tc.want != got {
-				t.Errorf("Got unexpected result. Wanted %v, got %v", tc.want, got)
-				// Don't return, also check the modified object
-			}
-			wflow := &v1alpha1.Workflow{}
-			err := controller.client.Get(
-				context.Background(),
-				client.ObjectKey{Name: tc.wantWflow.Name, Namespace: tc.wantWflow.Namespace},
-				wflow)
-			if err != nil {
-				t.Errorf("Error finding desired workflow: %v", err)
-				return
-			}
-
-			if diff := cmp.Diff(wflow, tc.wantWflow, cmpopts.IgnoreFields(v1alpha1.WorkflowCondition{}, "Time"), cmpopts.IgnoreFields(v1alpha1.Task{}, "ID"), cmpopts.IgnoreFields(v1alpha1.Action{}, "ID")); diff != "" {
-				t.Logf("got: %+v", wflow)
-				t.Logf("want: %+v", tc.wantWflow)
-				t.Errorf("unexpected difference:\n%v", diff)
-			}
-		})
+// TestTimedOutWorkflow shows the global_timeout of the Template counts from the start of the Workflow.
+func TestTimedOutWorkflow(t *testing.T) {
+	wf := compatSeed(t, &minimalTemplate, "machine1")
+	h := newHarness(t, wf[1].(*v1alpha2.Workflow), fakeReferences{}, append(wf[:1:1], &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &minimalTemplate}})...)
+	h.reconcile()
+	h.agent(func(wf *v1alpha2.Workflow) { engine.Start(wf, metav1.NewTime(h.now)) })
+	h.now = h.now.Add(1799 * time.Second)
+	h.reconcile()
+	if engine.Finished(h.get()) {
+		t.Fatal("the Workflow timed out before its global_timeout")
+	}
+	h.now = h.now.Add(2 * time.Second)
+	h.reconcile()
+	got := h.get()
+	if c := condition(got, v1alpha2.WorkflowConditionSucceeded); c == nil || c.Status != metav1.ConditionFalse || c.Reason != v1alpha2.ReasonTimedOut {
+		t.Fatalf("Succeeded = %+v, want False/%s", c, v1alpha2.ReasonTimedOut)
+	}
+	if got.Status.Tasks[0].State != v1alpha2.WorkflowTaskStateFailed || got.Status.Tasks[0].Actions[0].State != v1alpha2.ActionStateFailed {
+		t.Errorf("task = %+v, want it and its action failed", got.Status.Tasks[0])
 	}
 }
 
@@ -1262,1061 +435,64 @@ func (f *FrozenTime) MetaV1AfterSec(s int64) *metav1.Time {
 	return &t
 }
 
-func TestUpdateAgentIDIfNeeded(t *testing.T) {
-	tests := map[string]struct {
-		workflow    *v1alpha1.Workflow
-		wantUpdate  bool
-		wantAgentID string
-		description string
-	}{
-		"nil current state": {
-			workflow:    &v1alpha1.Workflow{Status: v1alpha1.WorkflowStatus{}},
-			wantUpdate:  false,
-			wantAgentID: "",
-			description: "should return false when CurrentState is nil",
-		},
-		"empty tasks": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					Tasks:        []v1alpha1.Task{},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "",
-			description: "should return false when no tasks are present",
-		},
-		"current task not found": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "nonexistent"},
-					Tasks: []v1alpha1.Task{
-						{ID: "task1", AgentID: "agent1"},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "",
-			description: "should return false when current task is not found",
-		},
-		"last task - no update needed": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					Tasks: []v1alpha1.Task{
-						{ID: "task1", AgentID: "agent1"},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "",
-			description: "should return false when in the last task",
-		},
-		"current task incomplete - action pending": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action3", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should return false when current task has pending actions",
-		},
-		"current task incomplete - action running": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStateRunning},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action3", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should return false when current task has running actions",
-		},
-		"next task has no actions": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should return false when next task has no actions",
-		},
-		"next task first action not pending": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action3", State: v1alpha1.WorkflowStateRunning},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should return false when next task's first action is not pending",
-		},
-		"agent ID already matches next task": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent2",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action3", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent2",
-			description: "should return false when AgentID already matches next task",
-		},
-		"successful transition - agent ID updated": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action3", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  true,
-			wantAgentID: "agent2",
-			description: "should update AgentID when transitioning to next task with different agent",
-		},
-		"multiple tasks transition": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task2"},
-					AgentID:      "agent2",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-								{ID: "action3", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task3",
-							AgentID: "agent3",
-							Actions: []v1alpha1.Action{
-								{ID: "action4", State: v1alpha1.WorkflowStatePending},
-								{ID: "action5", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  true,
-			wantAgentID: "agent3",
-			description: "should update AgentID in multi-task workflow",
-		},
-		"transition with single action in next task": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action2", State: v1alpha1.WorkflowStatePending},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  true,
-			wantAgentID: "agent2",
-			description: "should update AgentID when next task has single pending action",
-		},
-		"invalid current task index - out of bounds": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task2", // Different ID from CurrentState.TaskID
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should return false when current task index is invalid (not found)",
-		},
-		"edge case - exactly last task boundary": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task2"},
-					AgentID:      "agent2",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-						{
-							ID:      "task2",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{ID: "action2", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent2",
-			description: "should return false when current task is exactly the last task",
-		},
-		"defensive check - prevent out of bounds access": {
-			workflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					CurrentState: &v1alpha1.CurrentState{TaskID: "task1"},
-					AgentID:      "agent1",
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{ID: "action1", State: v1alpha1.WorkflowStateSuccess},
-							},
-						},
-					},
-				},
-			},
-			wantUpdate:  false,
-			wantAgentID: "agent1",
-			description: "should handle case where currentTaskIndex+1 would be out of bounds",
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			// Store original AgentID for comparison
-			originalAgentID := tt.workflow.Status.AgentID
-
-			got := updateAgentIDIfNeeded(tt.workflow)
-
-			// Check if update flag matches expectation
-			if got != tt.wantUpdate {
-				t.Errorf("updateAgentIDIfNeeded() = %v, want %v\nDescription: %s", got, tt.wantUpdate, tt.description)
-			}
-
-			// Check if AgentID was updated correctly
-			if tt.workflow.Status.AgentID != tt.wantAgentID {
-				t.Errorf("AgentID = %v, want %v\nDescription: %s", tt.workflow.Status.AgentID, tt.wantAgentID, tt.description)
-			}
-
-			// Ensure AgentID was not changed when update should be false
-			if !tt.wantUpdate && tt.workflow.Status.AgentID != originalAgentID {
-				t.Errorf("AgentID was modified when it shouldn't be: original=%v, new=%v\nDescription: %s", originalAgentID, tt.workflow.Status.AgentID, tt.description)
-			}
-		})
-	}
-}
-
+// TestReconcileWithMultipleTasksAndAgents shows every task keeps its own Agent as the Workflow moves from
+// one task to the next: the Workflow has no current Agent to update, as it had in v1alpha1.
 func TestReconcileWithMultipleTasksAndAgents(t *testing.T) {
-	tests := map[string]struct {
-		seedWorkflow *v1alpha1.Workflow
-		req          reconcile.Request
-		want         reconcile.Result
-		wantWflow    *v1alpha1.Workflow
-		wantErr      error
-		description  string
-	}{
-		"workflow running with multiple tasks - agent transition": {
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "multi-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "multi-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent1",
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:             "action1",
-									Name:           "first-action",
-									State:          v1alpha1.WorkflowStateSuccess,
-									ExecutionStart: TestTime.MetaV1BeforeSec(10),
-								},
-								{
-									ID:             "action2",
-									Name:           "second-action",
-									State:          v1alpha1.WorkflowStateSuccess,
-									ExecutionStart: TestTime.MetaV1BeforeSec(5),
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "multi-task-workflow",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1001",
-					Name:            "multi-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "multi-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent2", // Should be updated to agent2
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:             "action1",
-									Name:           "first-action",
-									State:          v1alpha1.WorkflowStateSuccess,
-									ExecutionStart: TestTime.MetaV1BeforeSec(10),
-								},
-								{
-									ID:             "action2",
-									Name:           "second-action",
-									State:          v1alpha1.WorkflowStateSuccess,
-									ExecutionStart: TestTime.MetaV1BeforeSec(5),
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr:     nil,
-			description: "should update AgentID when transitioning between tasks with different agents",
-		},
-		"workflow running with three tasks - middle transition": {
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "three-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "three-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent2",
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task2",
-						ActionID: "action3",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-								{
-									ID:    "action4",
-									Name:  "fourth-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task3",
-							Name:    "third-task",
-							AgentID: "agent3",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action5",
-									Name:  "fifth-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-								{
-									ID:    "action6",
-									Name:  "sixth-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "three-task-workflow",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1001",
-					Name:            "three-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "three-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent3", // Should be updated to agent3
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task2",
-						ActionID: "action3",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-								{
-									ID:    "action4",
-									Name:  "fourth-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task3",
-							Name:    "third-task",
-							AgentID: "agent3",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action5",
-									Name:  "fifth-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-								{
-									ID:    "action6",
-									Name:  "sixth-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr:     nil,
-			description: "should update AgentID in multi-task workflow from task2 to task3",
-		},
-		"workflow running with same agent - no update needed": {
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "same-agent-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "same-agent",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent1",
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent1", // Same agent
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action2",
-									Name:  "second-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "same-agent-workflow",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1001", // GlobalExecutionStop is set; the AgentID is unchanged
-					Name:            "same-agent-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "same-agent",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent1", // Should remain unchanged
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action2",
-									Name:  "second-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr:     nil,
-			description: "should not update AgentID when next task uses same agent",
-		},
-		"workflow running with incomplete current task - no update": {
-			seedWorkflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1000",
-					Name:            "incomplete-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "incomplete-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent1",
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-								{
-									ID:    "action2",
-									Name:  "second-action",
-									State: v1alpha1.WorkflowStateRunning, // Still running
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			req: reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      "incomplete-task-workflow",
-					Namespace: "default",
-				},
-			},
-			want: reconcile.Result{},
-			wantWflow: &v1alpha1.Workflow{
-				TypeMeta: metav1.TypeMeta{
-					Kind:       "Workflow",
-					APIVersion: "tinkerbell.org/v1alpha1",
-				},
-				ObjectMeta: metav1.ObjectMeta{
-					ResourceVersion: "1001", // GlobalExecutionStop is set; the AgentID is unchanged
-					Name:            "incomplete-task-workflow",
-					Namespace:       "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					TemplateRef: "incomplete-task",
-					HardwareRef: "machine1",
-				},
-				Status: v1alpha1.WorkflowStatus{
-					State:             v1alpha1.WorkflowStateRunning,
-					AgentID:           "agent1", // Should remain unchanged
-					GlobalTimeout:     1800,
-					TemplateRendering: "successful",
-					CurrentState: &v1alpha1.CurrentState{
-						TaskID:   "task1",
-						ActionID: "action1",
-					},
-					Tasks: []v1alpha1.Task{
-						{
-							ID:      "task1",
-							Name:    "first-task",
-							AgentID: "agent1",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action1",
-									Name:  "first-action",
-									State: v1alpha1.WorkflowStateSuccess,
-								},
-								{
-									ID:    "action2",
-									Name:  "second-action",
-									State: v1alpha1.WorkflowStateRunning,
-								},
-							},
-						},
-						{
-							ID:      "task2",
-							Name:    "second-task",
-							AgentID: "agent2",
-							Actions: []v1alpha1.Action{
-								{
-									ID:    "action3",
-									Name:  "third-action",
-									State: v1alpha1.WorkflowStatePending,
-								},
-							},
-						},
-					},
-				},
-			},
-			wantErr:     nil,
-			description: "should not update AgentID when current task is incomplete",
-		},
+	three := `version: "0.1"
+name: multi
+global_timeout: 1800
+tasks:
+  - name: first
+    worker: "{{.device_1}}"
+    actions:
+      - {name: a, image: alpine, timeout: 60}
+  - name: second
+    worker: "agent-2"
+    actions:
+      - {name: b, image: alpine, timeout: 60}
+      - {name: c, image: alpine, timeout: 60}
+  - name: third
+    worker: "{{.device_1}}"
+    actions:
+      - {name: d, image: alpine, timeout: 60}`
+	objs := compatSeed(t, &three, "machine1")
+	h := newHarness(t, objs[1].(*v1alpha2.Workflow), fakeReferences{}, objs[0], &v1alpha1.Template{ObjectMeta: metav1.ObjectMeta{Name: "debian", Namespace: "default"}, Spec: v1alpha1.TemplateSpec{Data: &three}})
+	h.reconcile()
+
+	agents := func() []string {
+		var out []string
+		for _, tk := range h.get().Status.Tasks {
+			out = append(out, tk.AgentID)
+		}
+		return out
 	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			kc := GetFakeClientBuilder()
-			if tc.seedWorkflow != nil {
-				kc = kc.WithObjects(tc.seedWorkflow)
-				kc = kc.WithStatusSubresource(tc.seedWorkflow)
-			}
-			controller := &Reconciler{
-				client:     kc.Build(),
-				nowFunc:    TestTime.Now,
-				references: fakeReferences{},
-			}
-
-			got, gotErr := controller.Reconcile(context.Background(), tc.req)
-			if gotErr != nil {
-				if tc.wantErr == nil {
-					t.Errorf("Got unexpected error: %v\nDescription: %s", gotErr, tc.description)
-				} else if !strings.Contains(gotErr.Error(), tc.wantErr.Error()) {
-					t.Errorf("Got unexpected error: got %q, wanted %q\nDescription: %s", gotErr, tc.wantErr, tc.description)
-				}
-				return
-			}
-			if gotErr == nil && tc.wantErr != nil {
-				t.Errorf("Missing expected error: %v\nDescription: %s", tc.wantErr, tc.description)
-				return
-			}
-			// Skip reconcile.Result comparison for timing-sensitive tests since RequeueAfter depends on execution timing
-			if tc.want.RequeueAfter == 0 && got.RequeueAfter != 0 {
-				// For tests where we expect no requeue but get a timing-dependent requeue, ignore the difference
-				t.Logf("Ignoring RequeueAfter timing difference: expected %v, got %v", tc.want.RequeueAfter, got.RequeueAfter)
-			} else if tc.want != got {
-				t.Errorf("Got unexpected result. Wanted %v, got %v\nDescription: %s", tc.want, got, tc.description)
-			}
-
-			wflow := &v1alpha1.Workflow{}
-			err := controller.client.Get(
-				context.Background(),
-				client.ObjectKey{Name: tc.wantWflow.Name, Namespace: tc.wantWflow.Namespace},
-				wflow)
-			if err != nil {
-				t.Errorf("Error finding desired workflow: %v\nDescription: %s", err, tc.description)
-				return
-			}
-
-			// Check specific AgentID expectations
-			if wflow.Status.AgentID != tc.wantWflow.Status.AgentID {
-				t.Errorf("AgentID mismatch: got %q, want %q\nDescription: %s", wflow.Status.AgentID, tc.wantWflow.Status.AgentID, tc.description)
-			}
-
-			if diff := cmp.Diff(wflow, tc.wantWflow, cmpopts.IgnoreFields(v1alpha1.WorkflowCondition{}, "Time"), cmpopts.IgnoreFields(v1alpha1.Task{}, "ID"), cmpopts.IgnoreFields(v1alpha1.Action{}, "ID"), cmpopts.IgnoreFields(v1alpha1.WorkflowStatus{}, "GlobalExecutionStop")); diff != "" {
-				t.Logf("got: %+v", wflow)
-				t.Logf("want: %+v", tc.wantWflow)
-				t.Errorf("unexpected difference:\n%v\nDescription: %s", diff, tc.description)
-			}
-		})
+	want := []string{"3c:ec:ef:4c:4f:54", "agent-2", "3c:ec:ef:4c:4f:54"}
+	if d := cmp.Diff(want, agents()); d != "" {
+		t.Fatalf("agents (-want +got):\n%s", d)
 	}
-}
-
-func TestReconcileFailedWorkflowWinsStalePatch(t *testing.T) {
-	future := metav1.NewTime(TestTime.AfterSec(600))
-	workflow := &v1alpha1.Workflow{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Workflow",
-			APIVersion: "tinkerbell.org/v1alpha1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "cancelled-during-reconcile",
-			Namespace:       "default",
-			ResourceVersion: "1000",
-			Annotations: map[string]string{
-				"tinkerbell.org/internal": "preserve-me",
-			},
-		},
-		Status: v1alpha1.WorkflowStatus{
-			State:               v1alpha1.WorkflowStateRunning,
-			AgentID:             "agent-1",
-			GlobalExecutionStop: &future,
-			CurrentState: &v1alpha1.CurrentState{
-				AgentID:  "agent-1",
-				TaskID:   "task-1",
-				ActionID: "action-1",
-				State:    v1alpha1.WorkflowStateSuccess,
-			},
-			Tasks: []v1alpha1.Task{
-				{
-					ID:      "task-1",
-					Name:    "first",
-					AgentID: "agent-1",
-					Actions: []v1alpha1.Action{{ID: "action-1", State: v1alpha1.WorkflowStateSuccess}},
-				},
-				{
-					ID:      "task-2",
-					Name:    "second",
-					AgentID: "agent-2",
-					Actions: []v1alpha1.Action{{ID: "action-2", State: v1alpha1.WorkflowStatePending}},
-				},
-			},
-		},
+	type position struct {
+		Task, Action int
 	}
-
-	base := GetFakeClientBuilder().WithObjects(workflow).WithStatusSubresource(workflow).Build()
-	patchCalls := 0
-	var committed *v1alpha1.Workflow
-	cc := interceptor.NewClient(base, interceptor.Funcs{
-		SubResourcePatch: func(ctx context.Context, c client.Client, subResource string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
-			patchCalls++
-			if patchCalls == 1 {
-				cancelled := &v1alpha1.Workflow{}
-				if err := c.Get(ctx, client.ObjectKeyFromObject(workflow), cancelled); err != nil {
-					return err
-				}
-				cancelled.Status.State = v1alpha1.WorkflowStateFailed
-				if err := c.Status().Update(ctx, cancelled); err != nil {
-					return err
-				}
-				committed = cancelled.DeepCopy()
-				committed.TypeMeta = workflow.TypeMeta
-			}
-
-			return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
-		},
-	})
-	controller := &Reconciler{
-		client:     cc,
-		nowFunc:    TestTime.Now,
-		references: fakeReferences{},
+	var seen []position
+	for range 4 {
+		wf := h.get()
+		j, a, ok := engine.Current(wf)
+		if !ok {
+			t.Fatal("the Workflow finished early")
+		}
+		seen = append(seen, position{j, a})
+		h.agent(func(wf *v1alpha2.Workflow) { engine.Start(wf, metav1.NewTime(h.now)) })
+		h.succeed()
+		h.reconcile()
+		if d := cmp.Diff(want, agents()); d != "" {
+			t.Fatalf("agents changed (-want +got):\n%s", d)
+		}
 	}
-	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(workflow)}
-
-	if _, err := controller.Reconcile(context.Background(), req); !kerrors.IsConflict(err) {
-		t.Fatalf("expected stale status patch conflict, got %v", err)
+	if d := cmp.Diff([]position{{0, 0}, {1, 0}, {1, 1}, {2, 0}}, seen); d != "" {
+		t.Errorf("progress (-want +got):\n%s", d)
 	}
-	if committed == nil {
-		t.Fatal("expected cancellation to be committed before the stale patch")
-	}
-	if patchCalls != 1 {
-		t.Fatalf("expected one stale patch attempt, got %d", patchCalls)
-	}
-
-	if _, err := controller.Reconcile(context.Background(), req); err != nil {
-		t.Fatalf("reconcile from FAILED returned an error: %v", err)
-	}
-	if patchCalls != 1 {
-		t.Fatalf("expected FAILED reconcile to be a no-op, got %d patch attempts", patchCalls)
-	}
-
-	got := &v1alpha1.Workflow{}
-	if err := cc.Get(context.Background(), client.ObjectKeyFromObject(workflow), got); err != nil {
-		t.Fatalf("get committed workflow: %v", err)
-	}
-	if diff := cmp.Diff(committed, got); diff != "" {
-		t.Fatalf("committed FAILED workflow changed (-want +got):\n%s", diff)
+	got := h.get()
+	if !engine.Succeeded(got) {
+		t.Errorf("Succeeded = %+v, want the Workflow succeeded", condition(got, v1alpha2.WorkflowConditionSucceeded))
 	}
 }

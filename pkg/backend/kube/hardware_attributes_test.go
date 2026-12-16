@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -28,13 +28,13 @@ func newAttributesTestBackend(t *testing.T, objs ...client.Object) *Backend {
 	if err := scheme.AddToScheme(rs); err != nil {
 		t.Fatal(err)
 	}
-	if err := v1alpha1.AddToScheme(rs); err != nil {
+	if err := v1alpha2.AddToScheme(rs); err != nil {
 		t.Fatal(err)
 	}
 
 	cl := fake.NewClientBuilder().
 		WithScheme(rs).
-		WithStatusSubresource(&v1alpha1.Hardware{}).
+		WithStatusSubresource(&v1alpha2.Hardware{}).
 		WithObjects(objs...).
 		Build()
 
@@ -60,15 +60,21 @@ func newAttributesTestBackend(t *testing.T, objs ...client.Object) *Backend {
 }
 
 func TestApplyHardwareInBandAttributes(t *testing.T) {
-	hw := &v1alpha1.Hardware{
+	hw := &v1alpha2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "hw-1", Namespace: "default"},
 	}
 	b := newAttributesTestBackend(t, hw)
 
-	attrs := &v1alpha1.Attributes{
-		CollectionMethod: "agent",
-		BIOS:             &v1alpha1.BIOS{Vendor: "American Megatrends", FirmwareVersion: "1.2.3"},
+	// Rufio applied status.attributes.outOfBand under its own field manager.
+	oob := hw.DeepCopy()
+	oob.Status.Attributes = &v1alpha2.HardwareAttributes{
+		OutOfBand: &v1alpha2.Attributes{CollectionMethod: "redfish"},
 	}
+	if err := b.cluster.GetClient().Status().Update(context.Background(), oob); err != nil {
+		t.Fatal(err)
+	}
+
+	attrs := &v1alpha2.Attributes{CollectionMethod: "agent", BIOS: &v1alpha2.BIOS{Vendor: "American Megatrends"}}
 	if err := b.ApplyHardwareInBandAttributes(context.Background(), hw.Name, hw.Namespace, attrs); err != nil {
 		t.Fatal(err)
 	}
@@ -77,45 +83,11 @@ func TestApplyHardwareInBandAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status.Attributes == nil || got.Status.Attributes.InBand == nil {
-		t.Fatal("Status.Attributes.InBand is nil, want it populated")
-	}
-	if got.Status.Attributes.InBand.CollectionMethod != "agent" {
-		t.Errorf("CollectionMethod = %q, want agent", got.Status.Attributes.InBand.CollectionMethod)
-	}
-	if got.Status.Attributes.InBand.BIOS == nil || got.Status.Attributes.InBand.BIOS.Vendor != "American Megatrends" {
-		t.Errorf("BIOS = %+v, want Vendor=American Megatrends", got.Status.Attributes.InBand.BIOS)
-	}
-}
-
-func TestApplyHardwareInBandAttributes_DoesNotClobberOutOfBand(t *testing.T) {
-	hw := &v1alpha1.Hardware{
-		ObjectMeta: metav1.ObjectMeta{Name: "hw-1", Namespace: "default"},
-	}
-	b := newAttributesTestBackend(t, hw)
-
-	// Simulate Rufio having already applied status.attributes.outOfBand under
-	// its own field manager before tink-server applies status.attributes.inBand.
-	oob := hw.DeepCopy()
-	oob.Status.Attributes = &v1alpha1.HardwareAttributes{
-		OutOfBand: &v1alpha1.Attributes{CollectionMethod: "redfish"},
-	}
-	if err := b.cluster.GetClient().Status().Update(context.Background(), oob); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := b.ApplyHardwareInBandAttributes(context.Background(), hw.Name, hw.Namespace, &v1alpha1.Attributes{CollectionMethod: "agent"}); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := b.ReadHardware(context.Background(), hw.Name, hw.Namespace)
-	if err != nil {
-		t.Fatal(err)
+	if got.Status.Attributes == nil || got.Status.Attributes.InBand == nil || got.Status.Attributes.InBand.BIOS == nil ||
+		got.Status.Attributes.InBand.CollectionMethod != "agent" || got.Status.Attributes.InBand.BIOS.Vendor != "American Megatrends" {
+		t.Fatalf("attributes = %+v, want the applied in-band attributes", got.Status.Attributes)
 	}
 	if got.Status.Attributes.OutOfBand == nil || got.Status.Attributes.OutOfBand.CollectionMethod != "redfish" {
 		t.Errorf("OutOfBand = %+v, want it left untouched with CollectionMethod=redfish", got.Status.Attributes.OutOfBand)
-	}
-	if got.Status.Attributes.InBand == nil || got.Status.Attributes.InBand.CollectionMethod != "agent" {
-		t.Errorf("InBand = %+v, want CollectionMethod=agent", got.Status.Attributes.InBand)
 	}
 }

@@ -344,7 +344,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	if (workflowsDropdownButton && workflowsDropdownMenu) {
 		const currentPath = window.location.pathname;
-		const isWorkflowsPage = currentPath.startsWith('/workflows');
+		const isWorkflowsPage = currentPath.startsWith('/workflows') || currentPath.startsWith('/policies');
 		
 		// Check localStorage for saved state, default to open if on workflows page
 		const savedWorkflowsDropdownState = localStorage.getItem('workflowsDropdownOpen');

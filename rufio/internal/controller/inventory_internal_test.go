@@ -11,7 +11,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -284,20 +284,19 @@ func TestComponentStatusOmitsPostCode(t *testing.T) {
 // subsequent reconcile instead of respecting inventoryRefreshInterval.
 func TestApplyOutOfBandAttributesNilDeviceNoPanic(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := tinkerbell.AddToScheme(scheme); err != nil {
+	if err := v1alpha2.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to build scheme: %v", err)
 	}
-	hw := &tinkerbell.Hardware{
+	hw := &v1alpha2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-hw", Namespace: "test-namespace"},
 	}
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithStatusSubresource(&tinkerbell.Hardware{}).
+		WithStatusSubresource(&v1alpha2.Hardware{}).
 		WithObjects(hw).
 		Build()
 
-	r := &MachineReconciler{client: fakeClient}
-	if err := r.applyOutOfBandAttributes(context.Background(), logr.Discard(), hw, nil, "redfish"); err != nil {
+	if err := applyOutOfBandAttributes(context.Background(), fakeClient, logr.Discard(), hw, nil, "redfish"); err != nil {
 		t.Fatalf("applyOutOfBandAttributes(nil device) error = %v, want nil", err)
 	}
 
@@ -318,30 +317,29 @@ func TestApplyOutOfBandAttributesNilDeviceNoPanic(t *testing.T) {
 // the slow BMC round-trip on every subsequent reconcile.
 func TestApplyOutOfBandAttributesNilDevicePreservesExisting(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := tinkerbell.AddToScheme(scheme); err != nil {
+	if err := v1alpha2.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to build scheme: %v", err)
 	}
 	collected := metav1.NewTime(metav1.Now().Add(-25 * time.Hour))
-	hw := &tinkerbell.Hardware{
+	hw := &v1alpha2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-hw", Namespace: "test-namespace"},
-		Status: tinkerbell.HardwareStatus{
-			Attributes: &tinkerbell.HardwareAttributes{
-				OutOfBand: &tinkerbell.Attributes{
+		Status: v1alpha2.HardwareStatus{
+			Attributes: &v1alpha2.HardwareAttributes{
+				OutOfBand: &v1alpha2.Attributes{
 					LastUpdated:      &collected,
 					CollectionMethod: "redfish",
-					Product:          &tinkerbell.Product{SerialNumber: "SYS-SERIAL-1"},
+					Product:          &v1alpha2.Product{SerialNumber: "SYS-SERIAL-1"},
 				},
 			},
 		},
 	}
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithStatusSubresource(&tinkerbell.Hardware{}).
+		WithStatusSubresource(&v1alpha2.Hardware{}).
 		WithObjects(hw).
 		Build()
 
-	r := &MachineReconciler{client: fakeClient}
-	if err := r.applyOutOfBandAttributes(context.Background(), logr.Discard(), hw, nil, "redfish"); err != nil {
+	if err := applyOutOfBandAttributes(context.Background(), fakeClient, logr.Discard(), hw, nil, "redfish"); err != nil {
 		t.Fatalf("applyOutOfBandAttributes(nil device) error = %v, want nil", err)
 	}
 
@@ -361,33 +359,32 @@ func TestApplyOutOfBandAttributesNilDevicePreservesExisting(t *testing.T) {
 // and re-collect (a 5-30s BMC round-trip) on every reconcile.
 func TestApplyOutOfBandAttributesUnchangedAdvancesTimestamp(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := tinkerbell.AddToScheme(scheme); err != nil {
+	if err := v1alpha2.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to build scheme: %v", err)
 	}
 	collected := metav1.NewTime(metav1.Now().Add(-25 * time.Hour))
-	hw := &tinkerbell.Hardware{
+	hw := &v1alpha2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-hw", Namespace: "test-namespace"},
-		Status: tinkerbell.HardwareStatus{
-			Attributes: &tinkerbell.HardwareAttributes{
-				OutOfBand: &tinkerbell.Attributes{
+		Status: v1alpha2.HardwareStatus{
+			Attributes: &v1alpha2.HardwareAttributes{
+				OutOfBand: &v1alpha2.Attributes{
 					LastUpdated:      &collected,
 					CollectionMethod: "redfish",
-					Product:          &tinkerbell.Product{SerialNumber: "SYS-SERIAL-1"},
+					Product:          &v1alpha2.Product{SerialNumber: "SYS-SERIAL-1"},
 				},
 			},
 		},
 	}
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithStatusSubresource(&tinkerbell.Hardware{}).
+		WithStatusSubresource(&v1alpha2.Hardware{}).
 		WithObjects(hw).
 		Build()
 
 	// A device whose mapping reproduces the stored inventory exactly.
 	device := &common.Device{Common: common.Common{ProductName: "", Serial: "SYS-SERIAL-1"}}
 
-	r := &MachineReconciler{client: fakeClient}
-	if err := r.applyOutOfBandAttributes(context.Background(), logr.Discard(), hw, device, "redfish"); err != nil {
+	if err := applyOutOfBandAttributes(context.Background(), fakeClient, logr.Discard(), hw, device, "redfish"); err != nil {
 		t.Fatalf("applyOutOfBandAttributes error = %v, want nil", err)
 	}
 
@@ -444,8 +441,7 @@ func TestClearRefreshInventoryAnnotationRetries(t *testing.T) {
 		}).
 		Build()
 
-	r := &MachineReconciler{client: fakeClient, recorder: events.NewFakeRecorder(2), retryTimer: noWaitTimer{}}
-	r.clearRefreshInventoryAnnotation(context.Background(), logr.Discard(), bm)
+	clearRefreshInventoryAnnotation(context.Background(), fakeClient, events.NewFakeRecorder(2), logr.Discard(), bm, noWaitTimer{})
 
 	if attempts != 3 {
 		t.Errorf("Patch called %d times, want 3 (2 injected failures then a success)", attempts)
@@ -484,8 +480,7 @@ func TestClearRefreshInventoryAnnotationGivesUp(t *testing.T) {
 
 	// Room for more events than expected, so an extra one fails the test instead of blocking it.
 	recorder := events.NewFakeRecorder(10)
-	r := &MachineReconciler{client: fakeClient, recorder: recorder, retryTimer: noWaitTimer{}}
-	r.clearRefreshInventoryAnnotation(context.Background(), logr.Discard(), bm)
+	clearRefreshInventoryAnnotation(context.Background(), fakeClient, recorder, logr.Discard(), bm, noWaitTimer{})
 
 	if attempts != 3 {
 		t.Errorf("Patch called %d times, want 3", attempts)
@@ -608,27 +603,27 @@ func TestDueForInventoryRefresh(t *testing.T) {
 	fresh := metav1.NewTime(now.Add(-1 * time.Hour))
 
 	tests := map[string]struct {
-		hw   *tinkerbell.Hardware
+		hw   *v1alpha2.Hardware
 		bm   *bmc.Machine
 		want bool
 	}{
 		"never collected": {
-			hw:   &tinkerbell.Hardware{},
+			hw:   &v1alpha2.Hardware{},
 			bm:   &bmc.Machine{},
 			want: true,
 		},
 		"stale": {
-			hw:   &tinkerbell.Hardware{Status: tinkerbell.HardwareStatus{Attributes: &tinkerbell.HardwareAttributes{OutOfBand: &tinkerbell.Attributes{LastUpdated: &stale}}}},
+			hw:   &v1alpha2.Hardware{Status: v1alpha2.HardwareStatus{Attributes: &v1alpha2.HardwareAttributes{OutOfBand: &v1alpha2.Attributes{LastUpdated: &stale}}}},
 			bm:   &bmc.Machine{},
 			want: true,
 		},
 		"fresh": {
-			hw:   &tinkerbell.Hardware{Status: tinkerbell.HardwareStatus{Attributes: &tinkerbell.HardwareAttributes{OutOfBand: &tinkerbell.Attributes{LastUpdated: &fresh}}}},
+			hw:   &v1alpha2.Hardware{Status: v1alpha2.HardwareStatus{Attributes: &v1alpha2.HardwareAttributes{OutOfBand: &v1alpha2.Attributes{LastUpdated: &fresh}}}},
 			bm:   &bmc.Machine{},
 			want: false,
 		},
 		"fresh but refresh annotation forces it": {
-			hw: &tinkerbell.Hardware{Status: tinkerbell.HardwareStatus{Attributes: &tinkerbell.HardwareAttributes{OutOfBand: &tinkerbell.Attributes{LastUpdated: &fresh}}}},
+			hw: &v1alpha2.Hardware{Status: v1alpha2.HardwareStatus{Attributes: &v1alpha2.HardwareAttributes{OutOfBand: &v1alpha2.Attributes{LastUpdated: &fresh}}}},
 			bm: &bmc.Machine{ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{refreshInventoryAnnotation: trueString},
 			}},
@@ -803,14 +798,14 @@ func TestAttributesFromDevice_outOfRangeZeroed(t *testing.T) {
 		CPUs: []*common.CPU{
 			{
 				Common: common.Common{Model: "test"},
-				Cores:  -1, // negative cannot fit uint32
+				Cores:  1 << 31, // one more than int32's maximum
 			},
 		},
 		NICs: []*common.NIC{
 			{
 				ID: "NIC.1",
 				NICPorts: []*common.NICPort{
-					// 5e15 bits/s / 1e6 = 5e9 Mbps, above uint32's ~4.29e9 max
+					// 5e15 bits/s / 1e6 = 5e9 Mbps, above int32's ~2.15e9 max
 					{ID: "1", MacAddress: "aa:bb:cc:dd:ee:ff", SpeedBits: 5_000_000_000_000_000},
 				},
 			},
@@ -830,5 +825,140 @@ func TestAttributesFromDevice_outOfRangeZeroed(t *testing.T) {
 	}
 	if speed := got.NetworkInterfaces[0].Ports[0].SpeedMbps; speed != 0 {
 		t.Errorf("NetworkInterfaces[0].Ports[0].SpeedMbps = %d, want 0 (out-of-range value must not wrap)", speed)
+	}
+}
+
+// TestAttributesFromIntelAMTDevice pins the mapping for a device shaped the way
+// bmclib's intelamt provider reports one.
+//
+// AMT is the sparsest inventory source Tinkerbell supports: no drive WWN, no
+// per-CPU serial, no firmware inventory beyond AMT's own version. The
+// risk is not that the mapping crashes but that it quietly yields components
+// with no identifying field at all, which are indistinguishable from each other
+// once written to Hardware. This asserts the identifiers AMT *does* report
+// survive the trip, and records the fields it genuinely cannot fill.
+func TestAttributesFromIntelAMTDevice(t *testing.T) {
+	now := metav1.Now()
+	device := &common.Device{
+		Common: common.Common{
+			Vendor: "ASUSTeK COMPUTER INC.",
+			Model:  "NUC15CRHV7",
+			Serial: "TBARQK0038327AB",
+		},
+		Mainboard: &common.Mainboard{Common: common.Common{
+			Vendor: "ASUSTeK COMPUTER INC.",
+			Model:  "NUC15CRBV7",
+			Serial: "TBARP10006D0",
+		}},
+		BIOS: &common.BIOS{Common: common.Common{
+			Vendor:   "ASUSTeK COMPUTER INC.",
+			Firmware: &common.Firmware{Installed: "CRARLV57"},
+		}},
+		BMC: &common.BMC{Common: common.Common{
+			Vendor:   "Intel",
+			Model:    "Intel AMT",
+			Firmware: &common.Firmware{Installed: "18.1.18"},
+		}},
+		CPUs: []*common.CPU{{
+			Common:       common.Common{Description: "Managed System CPU", Model: "Managed System CPU"},
+			ID:           "CPU 0",
+			Slot:         "CPU 0",
+			ClockSpeedHz: 5_300_000_000,
+		}},
+		Memory: []*common.Memory{{
+			Common:    common.Common{Vendor: "Corsair", Description: "BANK 0"},
+			Slot:      "BANK 0",
+			SizeBytes: 51539607552,
+		}},
+		NICs: []*common.NIC{{
+			Common:   common.Common{Description: "Wired0"},
+			ID:       "Wired0",
+			NICPorts: []*common.NICPort{{ID: "Wired0", MacAddress: "88:ae:dd:75:3d:a0"}},
+		}},
+		Drives: []*common.Drive{{
+			Common: common.Common{
+				Description: "MEDIA DEV 0",
+				Model:       "Lexar SSD NM790 2TB",
+				Serial:      "QH7495W100766P220J",
+			},
+			ID:            "MEDIA DEV 0",
+			CapacityBytes: 2048408248 * 1024,
+		}},
+	}
+
+	sortDevice(device)
+	attrs := attributesFromDevice(device, "intelamt", &now, logr.Discard())
+	if attrs == nil {
+		t.Fatal("attributesFromDevice returned nil; nothing would be written to Hardware")
+	}
+	if attrs.CollectionMethod != "intelamt" {
+		t.Errorf("collectionMethod = %q, want intelamt", attrs.CollectionMethod)
+	}
+
+	if attrs.Product == nil || attrs.Product.Model != "NUC15CRHV7" || attrs.Product.SerialNumber != "TBARQK0038327AB" {
+		t.Errorf("product = %+v", attrs.Product)
+	}
+	if attrs.Baseboard == nil || attrs.Baseboard.Model != "NUC15CRBV7" {
+		t.Errorf("baseboard = %+v", attrs.Baseboard)
+	}
+	if attrs.BIOS == nil || attrs.BIOS.FirmwareVersion != "CRARLV57" {
+		t.Errorf("bios = %+v", attrs.BIOS)
+	}
+
+	// AMT's own version is the BMC's, not the host's. Conflating the two would
+	// report the management engine's version as the machine's firmware.
+	if attrs.BMC == nil || attrs.BMC.FirmwareVersion != "18.1.18" {
+		t.Fatalf("bmc = %+v", attrs.BMC)
+	}
+	if attrs.BIOS.FirmwareVersion == attrs.BMC.FirmwareVersion {
+		t.Error("BIOS and BMC firmware versions must not be the same value")
+	}
+
+	if attrs.CPU == nil || len(attrs.CPU.Sockets) != 1 {
+		t.Fatalf("cpu = %+v", attrs.CPU)
+	}
+	if got := attrs.CPU.Sockets[0].Slot; got != "CPU 0" {
+		t.Errorf("cpu slot = %q, want CPU 0 (the only field distinguishing sockets)", got)
+	}
+	if got := attrs.CPU.Sockets[0].ClockSpeedMHz; got != 5300 {
+		t.Errorf("cpu clock = %d MHz, want 5300", got)
+	}
+
+	if attrs.Memory == nil || len(attrs.Memory.Modules) != 1 {
+		t.Fatalf("memory = %+v", attrs.Memory)
+	}
+	if got := attrs.Memory.Modules[0].Slot; got != "BANK 0" {
+		t.Errorf("memory slot = %q, want BANK 0", got)
+	}
+
+	if len(attrs.NetworkInterfaces) != 1 || len(attrs.NetworkInterfaces[0].Ports) != 1 {
+		t.Fatalf("network interfaces = %+v", attrs.NetworkInterfaces)
+	}
+	port := attrs.NetworkInterfaces[0].Ports[0]
+	if port.MAC != "88:ae:dd:75:3d:a0" {
+		t.Errorf("port mac = %q", port.MAC)
+	}
+	// Without PortID the MAC arrives unlabelled, and a machine with several
+	// interfaces yields ports that cannot be told apart.
+	if port.PortID != "Wired0" {
+		t.Errorf("port id = %q, want Wired0", port.PortID)
+	}
+
+	if len(attrs.BlockDevices) != 1 {
+		t.Fatalf("block devices = %+v", attrs.BlockDevices)
+	}
+	if got := attrs.BlockDevices[0].SizeBytes; got != 2048408248*1024 {
+		t.Errorf("block device size = %d", got)
+	}
+	// Model and serial come from the storage package AMT reports alongside each
+	// media access device. Without them a drive is an anonymous capacity, and
+	// two same-sized drives are indistinguishable once written to Hardware.
+	if bd := attrs.BlockDevices[0]; bd.Model != "Lexar SSD NM790 2TB" || bd.SerialNumber != "QH7495W100766P220J" {
+		t.Errorf("block device model/serial = %q/%q", bd.Model, bd.SerialNumber)
+	}
+	// AMT reports no WWN, so the field both collectors would join on stays
+	// empty; serial is the only identity an in-band reading can be matched to.
+	if got := attrs.BlockDevices[0].WWN; got != "" {
+		t.Errorf("WWN should be empty for AMT, got %q", got)
 	}
 }

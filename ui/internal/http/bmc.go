@@ -271,20 +271,8 @@ func HandleBMCJobList(c *gin.Context, log logr.Logger) {
 			return
 		}
 	} else {
-		for _, job := range jobList.Items {
-			completedAt := ""
-			if job.Status.CompletionTime != nil {
-				completedAt = job.Status.CompletionTime.Format("2006-01-02 15:04:05")
-			}
-			webJob := templates.BMCJob{
-				Name:        job.Name,
-				Namespace:   job.Namespace,
-				MachineRef:  job.Spec.MachineRef.Namespace + "/" + job.Spec.MachineRef.Name,
-				Status:      GetBMCJobStatus(job.Status.Conditions),
-				CompletedAt: completedAt,
-				CreatedAt:   job.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
-			}
-			jobs = append(jobs, webJob)
+		for i := range jobList.Items {
+			jobs = append(jobs, toBMCJobRow(&jobList.Items[i]))
 		}
 	}
 
@@ -341,20 +329,8 @@ func HandleBMCJobData(c *gin.Context, log logr.Logger) {
 			return
 		}
 	} else {
-		for _, job := range jobList.Items {
-			completedAt := ""
-			if job.Status.CompletionTime != nil {
-				completedAt = job.Status.CompletionTime.Format("2006-01-02 15:04:05")
-			}
-			webJob := templates.BMCJob{
-				Name:        job.Name,
-				Namespace:   job.Namespace,
-				MachineRef:  job.Spec.MachineRef.Namespace + "/" + job.Spec.MachineRef.Name,
-				Status:      GetBMCJobStatus(job.Status.Conditions),
-				CompletedAt: completedAt,
-				CreatedAt:   job.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
-			}
-			jobs = append(jobs, webJob)
+		for i := range jobList.Items {
+			jobs = append(jobs, toBMCJobRow(&jobList.Items[i]))
 		}
 	}
 
@@ -408,10 +384,13 @@ func HandleBMCJobDetail(c *gin.Context, log logr.Logger) {
 		completedAt = job.Status.CompletionTime.Format("2006-01-02 15:04:05")
 	}
 
+	target, targetPath := jobTarget(job)
 	jobDetail := templates.BMCJobDetail{
 		Name:        job.Name,
 		Namespace:   job.Namespace,
-		MachineRef:  job.Spec.MachineRef.Namespace + "/" + job.Spec.MachineRef.Name,
+		Target:      target,
+		TargetPath:  targetPath,
+		Operations:  operationsSummary(job.Spec.Operations),
 		Status:      GetBMCJobStatus(job.Status.Conditions),
 		CompletedAt: completedAt,
 		CreatedAt:   job.GetCreationTimestamp().Format("2006-01-02 15:04:05"),

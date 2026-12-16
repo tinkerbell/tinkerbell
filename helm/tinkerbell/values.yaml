@@ -247,6 +247,12 @@ deployment:
 name: tinkerbell
 publicIP:
 publicIPv6:
+# The chart installs the CRDs. Hardware, Workflow and Job serve v1alpha1 and v1alpha2, and the
+# CRDs point the API server at the conversion webhook, so this needs webhook.enabled.
+# Set false when the CRDs are installed separately, for example with `kubectl apply -k crd/`
+# because the release must not create cluster-scoped resources.
+crds:
+  enabled: true
 rbac:
   additionalRoleRules: []
   # Resource-based rule example:
@@ -323,6 +329,12 @@ service:
     app: tinkerbell
   type: LoadBalancer
 trustedProxies: []
+# The CRD conversion webhook. The API server calls it to serve Hardware, Workflow and Job objects
+# as v1alpha1; they are stored as v1alpha2. cert-manager, which must be installed in the cluster,
+# issues its certificate.
+webhook:
+  enabled: true
+  port: 9443
 
 optional:
   # enable migration to convert a 0.6.2 values.yaml to a v0.19.x values.yaml.

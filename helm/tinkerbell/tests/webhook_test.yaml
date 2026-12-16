@@ -1,0 +1,83 @@
+suite: conversion webhook
+set:
+  trustedProxies: [127.0.0.1/24]
+  publicIP: 1.1.1.1
+  artifactsFileServer: http://2.2.2.2
+release:
+  namespace: tink
+tests:
+  - it: points a CRD that serves two versions at the webhook
+    template: templates/crds.yaml
+    documentSelector:
+      path: metadata.name
+      value: hardware.tinkerbell.org
+    asserts:
+      - equal: {path: spec.conversion.strategy, value: Webhook}
+      - equal:
+          path: spec.conversion.webhook.clientConfig.service
+          value: {namespace: tink, name: tinkerbell-webhook, path: /convert}
+      - equal: {path: 'metadata.annotations["cert-manager.io/inject-ca-from"]', value: tink/tinkerbell-webhook}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+
+  - it: leaves a CRD that serves one version without conversion
+    template: templates/crds.yaml
+    documentSelector:
+      path: metadata.name
+      value: tasks.tinkerbell.org
+    asserts:
+      - notExists: {path: spec.conversion}
+      - notExists: {path: 'metadata.annotations["cert-manager.io/inject-ca-from"]'}
+
+  - it: issues the certificate for the webhook Service
+    template: templates/webhook.yaml
+    documentSelector:
+      path: kind
+      value: Certificate
+    asserts:
+      - equal: {path: spec.secretName, value: tinkerbell-webhook-cert}
+      - contains: {path: spec.dnsNames, content: tinkerbell-webhook.tink.svc}
+
+  - it: serves the webhook with the certificate and leaves the CRDs to the chart
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_WEBHOOK_CERT_PATH, value: /tmp/k8s-webhook-server/serving-certs}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_CRD_MIGRATIONS, value: "false"}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: webhook-cert, secret: {secretName: tinkerbell-webhook-cert}}
+
+  - it: leaves the CRDs to Tinkerbell when the chart does not install them
+    set:
+      crds.enabled: false
+      webhook.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/crds.yaml
+      - hasDocuments: {count: 0}
+        template: templates/webhook.yaml
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_CRD_MIGRATIONS, value: "true"}
+        template: templates/deployment.yaml
+      - notExists: {path: 'spec.template.spec.containers[?(@.name == "tinkerbell")].volumeMounts'}
+        template: templates/deployment.yaml
+
+  - it: refuses to install the CRDs without the webhook
+    template: templates/crds.yaml
+    set:
+      webhook.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "crds.enabled requires webhook.enabled: the CRDs point the API server at the conversion webhook"
+
+  - it: refuses two installers of the CRDs
+    template: templates/deployment.yaml
+    set:
+      deployment.envs.globals.enableCRDMigrations: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "deployment.envs.globals.enableCRDMigrations and crds.enabled are both set: the CRDs are installed either by Tinkerbell or by the chart"

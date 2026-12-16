@@ -17,8 +17,10 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
+	"github.com/tinkerbell/tinkerbell/smee/internal/paritytest"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/nettest"
 )
@@ -32,7 +34,7 @@ type mockBackend struct {
 	err          error
 }
 
-func (m *mockBackend) FilterHardware(_ context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
+func (m *mockBackend) filterV1Alpha1(_ context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -424,4 +426,14 @@ func TestIgnorePacketError(t *testing.T) {
 	if err.Error() != expected {
 		t.Errorf("expected error string %q, got %q", expected, err.Error())
 	}
+}
+
+// FilterHardware serves the v1alpha1 fixture as the API server serves
+// it to a v1alpha2 reader.
+func (m *mockBackend) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
+	hw, err := m.filterV1Alpha1(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return paritytest.ToV1Alpha2(hw)
 }

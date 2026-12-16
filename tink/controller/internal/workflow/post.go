@@ -2,91 +2,66 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/journal"
+	"github.com/tinkerbell/tinkerbell/tink/internal/engine"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-func (s *state) postActions(ctx context.Context) (reconcile.Result, error) {
-	// 1. Handle toggling allowPXE in a hardware object if toggleAllowNetboot is true.
-	if s.workflow.Spec.BootOptions.ToggleAllowNetboot && !s.workflow.Status.BootOptions.AllowNetboot.ToggledFalse {
-		journal.Log(ctx, "toggling allowPXE false")
-		if err := s.toggleHardware(ctx, false); err != nil {
-			s.workflow.Status.State = v1alpha1.WorkflowStateFailed
-			// TODO: add a status field for why the post Action failed.
+// finishTask runs the boot operations of status task j whose actions all succeeded: it disallows
+// netboot when the task allowed it, then runs its post Job. Once they are done the task has
+// succeeded, and the Workflow moves on to its next task, or finishes.
+func (s *state) finishTask(ctx context.Context, j int) (reconcile.Result, error) {
+	s.holder = engine.BootHolder(s.workflow, j)
+	boot, err := s.renderedBoot(ctx, j, engine.BootAfter)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if !boot.Post() {
+		engine.Complete(s.workflow, j, s.clock())
+		return reconcile.Result{}, nil
+	}
+	hwRef := v1alpha2.SimpleReference{Name: boot.Hardware}
+
+	// 1. Disallow netboot on the Hardware if the task allowed it.
+	if engine.NetbootEnabledDuringTask(boot.Task) && s.bootStatus(true).NetbootDisabledTime == nil {
+		journal.Log(ctx, "disallowing netboot")
+		if err := s.toggleHardware(ctx, hwRef, false); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
 
-	// 2. Handle ISO eject scenario.
-	switch s.workflow.Spec.BootOptions.BootMode {
-	case v1alpha1.BootModeISO, v1alpha1.BootModeIsoboot:
-		name := jobName(fmt.Sprintf("%s-%s", jobNameISOEject, s.workflow.GetName()))
-		if j := s.workflow.Status.BootOptions.Jobs[name.String()]; !j.ExistingJobDeleted || j.UID == "" || !j.Complete {
-			journal.Log(ctx, "boot mode isoboot")
-			if s.workflow.Spec.BootOptions.ISOURL == "" {
-				s.workflow.Status.State = v1alpha1.WorkflowStateFailed
-				return reconcile.Result{}, errors.New("iso url must be a valid url")
-			}
-			actions := []bmc.Action{
-				{
-					VirtualMediaAction: &bmc.VirtualMediaAction{
-						MediaURL: "", // empty to unmount/eject the media
-						Kind:     bmc.VirtualMediaCD,
-					},
-				},
-			}
-
-			r, err := s.handleJob(ctx, actions, name)
-			if err != nil {
-				s.workflow.Status.State = v1alpha1.WorkflowStateFailed
+	// 2. Handle the post operations: ejecting an ISO, or customboot.
+	var name jobName
+	switch boot.Task.Boot.Method {
+	case v1alpha2.BootMethodISOBoot:
+		name = jobNameISOEject
+	case v1alpha2.BootMethodCustomBoot:
+		name = jobNameCustombootPost
+	case v1alpha2.BootMethodNetboot:
+		// Netbooting needs nothing undone.
+	}
+	if name != "" {
+		hw, err := hardwareFrom(ctx, s.client, s.workflow, hwRef)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("failed to get hardware: %w", err)
+		}
+		_, post := engine.TaskBootOps(boot.Task, hw)
+		if post, err = s.templateOperations(post, hw); err != nil {
+			return reconcile.Result{}, fmt.Errorf("failed to template post actions: %w", err)
+		}
+		name = jobNameFor(name, s.workflow.GetName(), boot.Index)
+		if len(post) > 0 && !s.jobComplete(name) {
+			journal.Log(ctx, "running post boot job", "name", name)
+			r, err := s.handleJob(ctx, hwRef, post, name)
+			if err != nil || !s.jobComplete(name) {
 				return r, err
 			}
-			if s.workflow.Status.BootOptions.Jobs[name.String()].Complete {
-				// Post Action handling must only change the Status.State if the status.State was not a failure state (i.e. not FAILED, TIMEOUT).
-				if s.workflow.Status.CurrentState != nil {
-					s.workflow.Status.State = s.workflow.Status.CurrentState.State
-				}
-			}
-			return r, nil
 		}
-	case v1alpha1.BootModeCustomboot:
-		name := jobName(fmt.Sprintf("%s-%s", jobNameCustombootPost, s.workflow.GetName()))
-		if j := s.workflow.Status.BootOptions.Jobs[name.String()]; !j.ExistingJobDeleted || j.UID == "" || !j.Complete {
-			journal.Log(ctx, "boot mode customboot post")
-			hw, err := hardwareFrom(ctx, s.client, s.workflow)
-			if err != nil {
-				s.workflow.Status.State = v1alpha1.WorkflowStateFailed
-				return reconcile.Result{}, fmt.Errorf("failed to get hardware: %w", err)
-			}
-			actions, err := templateActions(s.workflow.Spec.BootOptions.CustombootConfig.PostActions, hw)
-			if err != nil {
-				s.workflow.Status.State = v1alpha1.WorkflowStateFailed
-				return reconcile.Result{}, fmt.Errorf("failed to template post actions: %w", err)
-			}
-			r, err := s.handleJob(ctx, actions, name)
-			if err != nil {
-				s.workflow.Status.State = v1alpha1.WorkflowStateFailed
-				return r, err
-			}
-			if s.workflow.Status.BootOptions.Jobs[name.String()].Complete || len(s.workflow.Spec.BootOptions.CustombootConfig.PostActions) == 0 {
-				// Post Action handling must only change the Status.State if the status.State was not a failure state (i.e. not FAILED, TIMEOUT).
-				if s.workflow.Status.CurrentState != nil {
-					s.workflow.Status.State = s.workflow.Status.CurrentState.State
-				}
-			}
-			return r, nil
-		}
-	case v1alpha1.BootModeNetboot:
-		// Nothing to do here for netboot mode.
 	}
 
-	if s.workflow.Status.CurrentState != nil {
-		s.workflow.Status.State = s.workflow.Status.CurrentState.State
-	}
+	engine.Complete(s.workflow, j, s.clock())
 	return reconcile.Result{}, nil
 }

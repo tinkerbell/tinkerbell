@@ -40,6 +40,7 @@ type GlobalConfig struct {
 	EnableCRDMigrations   bool
 	EmbeddedGlobalConfig  EmbeddedGlobalConfig
 	BackendKubeOptions    BackendKubeOptions
+	Webhook               WebhookConfig
 	TLS                   TLSConfig
 	PrintVersion          bool
 }
@@ -56,6 +57,12 @@ type BackendKubeOptions struct {
 	HardwareReferenceAllowListRules []string
 	HardwareReferenceDenyListRules  []string
 	Rendering                       bool
+}
+
+// WebhookConfig configures the CRD conversion webhook.
+type WebhookConfig struct {
+	CertPath string
+	Port     int
 }
 
 type TLSConfig struct {
@@ -107,6 +114,8 @@ func RegisterGlobal(fs *Set, gc *GlobalConfig) {
 	fs.Register(OTELInsecure, ffval.NewValueDefault(&gc.OTELInsecure, gc.OTELInsecure))
 	fs.RegisterFamily(PublicIP, V4, &ntip.Addr{Addr: &gc.PublicIP})
 	fs.RegisterFamily(PublicIP, V6, &ntip.Addr{Addr: &gc.PublicIPv6})
+	fs.Register(WebhookCertPath, ffval.NewValueDefault(&gc.Webhook.CertPath, gc.Webhook.CertPath))
+	fs.Register(WebhookPort, ffval.NewValueDefault(&gc.Webhook.Port, gc.Webhook.Port))
 	fs.Register(TLSCertFile, ffval.NewValueDefault(&gc.TLS.CertFile, gc.TLS.CertFile))
 	fs.Register(TLSKeyFile, ffval.NewValueDefault(&gc.TLS.KeyFile, gc.TLS.KeyFile))
 	fs.Register(DisableHTTPToHTTPSRedirect, ffval.NewValueDefault(&gc.TLS.DisableHTTPToHTTPSRedirect, gc.TLS.DisableHTTPToHTTPSRedirect))
@@ -272,6 +281,16 @@ var EnableCRDMigrations = Config{
 var BindAddr = Config{
 	Name:  "bind-address",
 	Usage: "default address to which to bind shared services",
+}
+
+var WebhookCertPath = Config{
+	Name:  "webhook-cert-path",
+	Usage: "[webhook] directory with the tls.crt and tls.key of the CRD conversion webhook, which the API server calls to serve v1alpha1 objects; the webhook is not served when empty",
+}
+
+var WebhookPort = Config{
+	Name:  "webhook-port",
+	Usage: "[webhook] port for the CRD conversion webhook",
 }
 
 // TLS flags

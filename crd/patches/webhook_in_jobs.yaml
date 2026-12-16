@@ -1,0 +1,19 @@
+# The following patch enables the conversion webhook for the CRD and has
+# cert-manager inject the CA of the webhook's certificate.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    cert-manager.io/inject-ca-from: tinkerbell/tinkerbell-webhook
+  name: jobs.bmc.tinkerbell.org
+spec:
+  conversion:
+    strategy: Webhook
+    webhook:
+      clientConfig:
+        service:
+          namespace: tinkerbell
+          name: tinkerbell-webhook
+          path: /convert
+      conversionReviewVersions:
+        - v1

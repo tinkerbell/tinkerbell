@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 
 	"github.com/go-logr/logr"
 
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 )
 
@@ -22,7 +23,7 @@ var errNetbootNotAllowed = errors.New("netboot is not allowed for this hardware:
 
 // BackendReader is the interface for getting hardware data from a backend.
 type BackendReader interface {
-	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error)
+	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error)
 }
 
 // Handler serves a Hardware's archive over HTTP, looked up by MAC address.
@@ -107,14 +108,15 @@ func (h *Handler) archiveFor(ctx context.Context, mac net.HardwareAddr) ([]byte,
 	return Archive(files, ModTime(spec))
 }
 
-// netbootAllowed reports the netboot.allowPXE of the interface with mac; unset is false.
-func netbootAllowed(hw *tinkerbell.Hardware, mac net.HardwareAddr) bool {
+// netbootAllowed reports whether the interface with mac may netboot: it may
+// unless its netboot.disabled is true. Hardware without the interface may not.
+func netbootAllowed(hw *v1alpha2.Hardware, mac net.HardwareAddr) bool {
 	if hw == nil {
 		return false
 	}
-	for _, i := range hw.Spec.Interfaces {
-		if i.DHCP != nil && i.DHCP.MAC == mac.String() {
-			return i.Netboot != nil && i.Netboot.AllowPXE != nil && *i.Netboot.AllowPXE
+	for key, i := range hw.Spec.NetworkInterfaces {
+		if strings.EqualFold(string(key), mac.String()) {
+			return i.Netboot == nil || i.Netboot.Disabled == nil || !*i.Netboot.Disabled
 		}
 	}
 	return false

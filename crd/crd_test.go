@@ -82,29 +82,39 @@ func TestMigrateAndReady(t *testing.T) {
 	if err := m.MigrateAndReady(context.Background()); err != nil {
 		t.Errorf("failed to migrate CRDs: %v", err)
 	}
+	// Nothing converts between the versions of a CRD installed this way.
+	for name := range TinkerbellDefaults {
+		got, ok := curCRDs.Load(name)
+		if !ok {
+			t.Errorf("CRD %s was not created", name)
+			continue
+		}
+		versions := got.(*v1.CustomResourceDefinition).Spec.Versions
+		if len(versions) != 1 || !versions[0].Storage {
+			t.Errorf("CRD %s has %d versions, want its storage version only", name, len(versions))
+		}
+	}
 }
 
 // TestCRDsPassAPIServerValidation catches CRDs that generate cleanly but that
 // the API server rejects, such as CEL rules that don't compile or exceed the
 // estimated cost budget.
 func TestCRDsPassAPIServerValidation(t *testing.T) {
-	for version, crds := range CRDsByVersion {
-		for name, raw := range crds {
-			t.Run(version+"/"+name, func(t *testing.T) {
-				crd := &v1.CustomResourceDefinition{}
-				if err := k8syaml.UnmarshalStrict(raw, crd); err != nil {
-					t.Fatalf("failed to decode CRD: %v", err)
-				}
-				v1.SetObjectDefaults_CustomResourceDefinition(crd)
-				internal := &apiextensions.CustomResourceDefinition{}
-				if err := v1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(crd, internal, nil); err != nil {
-					t.Fatalf("failed to convert CRD: %v", err)
-				}
-				for _, err := range validation.ValidateCustomResourceDefinition(context.Background(), internal) {
-					t.Error(err)
-				}
-			})
-		}
+	for name, raw := range TinkerbellDefaults {
+		t.Run(name, func(t *testing.T) {
+			crd := &v1.CustomResourceDefinition{}
+			if err := k8syaml.UnmarshalStrict(raw, crd); err != nil {
+				t.Fatalf("failed to decode CRD: %v", err)
+			}
+			v1.SetObjectDefaults_CustomResourceDefinition(crd)
+			internal := &apiextensions.CustomResourceDefinition{}
+			if err := v1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(crd, internal, nil); err != nil {
+				t.Fatalf("failed to convert CRD: %v", err)
+			}
+			for _, err := range validation.ValidateCustomResourceDefinition(context.Background(), internal) {
+				t.Error(err)
+			}
+		})
 	}
 }
 

@@ -31,11 +31,12 @@ type Hardware struct {
 
 // Workflow represents a workflow resource in the list view.
 type Workflow struct {
-	Name        string
-	Namespace   string
-	TemplateRef string
-	State       string
-	Disabled    bool
+	Name      string
+	Namespace string
+	// Tasks are the names of the Tasks the Workflow runs.
+	Tasks    []string
+	State    string
+	Disabled bool
 	// CanUpdate reports whether the current user has permission to enable
 	// this Workflow. Checked once per list render, not per row.
 	CanUpdate bool
@@ -75,9 +76,15 @@ type BMCMachine struct {
 
 // BMCJob represents a BMC job resource in the list view.
 type BMCJob struct {
-	Name        string
-	Namespace   string
-	MachineRef  string
+	Name      string
+	Namespace string
+	// Target is the "namespace/name" of the Hardware whose BMC the Job runs
+	// against, or the BMC host of a Job that carries its own connection.
+	// TargetPath is the UI path of the Hardware, empty for a host.
+	Target     string
+	TargetPath string
+	// Operations summarizes the Job's operations, in order.
+	Operations  string
 	Status      string
 	CompletedAt string
 	CreatedAt   string
@@ -92,6 +99,106 @@ type BMCTask struct {
 	Status      string
 	CompletedAt string
 	CreatedAt   string
+}
+
+// Task represents a Task resource in the list view.
+type Task struct {
+	Name      string
+	Namespace string
+	Actions   int
+	CreatedAt string
+}
+
+// TaskPageData is the data for the Task list page.
+type TaskPageData struct {
+	Tasks      []Task
+	Pagination PaginationData
+}
+
+// TaskAction is an Action of a Task, as shown on the Task detail page.
+type TaskAction struct {
+	Name    string
+	Image   string
+	Command string // the command followed by its arguments
+	Timeout string
+	// Details lists the Action's other settings (environment, volumes, ...), one per line.
+	Details []string
+}
+
+// TaskDetail is the data for the Task detail page.
+type TaskDetail struct {
+	Name        string
+	Namespace   string
+	CreatedAt   string
+	Labels      map[string]string
+	Annotations map[string]string
+	Details     []InfoRow
+	Actions     []TaskAction
+	Env         []InfoRow
+	Vars        []InfoRow
+	References  []InfoRow
+	SpecYAML    string
+	YAML        string
+}
+
+// Policy represents a Policy resource in the list view.
+type Policy struct {
+	Name      string
+	Namespace string
+	// WorkflowRules is the number of workflowAutoCreation rules.
+	WorkflowRules   int
+	ReferenceAccess bool
+	CreatedAt       string
+}
+
+// PolicyPageData is the data for the Policy list page.
+type PolicyPageData struct {
+	Policies   []Policy
+	Pagination PaginationData
+}
+
+// TaskRef references a Task, as listed in a Workflow or Policy.
+type TaskRef struct {
+	// Task is the name of the Workflow Task (or of the Policy's task config).
+	Task string
+	// Name and Namespace are the Task it references, empty for a Workflow
+	// Task that only boots.
+	Name      string
+	Namespace string
+	AgentID   string
+	Timeout   string
+	// Hardware is the Hardware the Task runs against, as "namespace/name".
+	Hardware string
+	// BootOptions describes the Task's boot options.
+	BootOptions string
+}
+
+// PolicyWorkflowRule is a workflowAutoCreation rule of a Policy.
+type PolicyWorkflowRule struct {
+	// Name identifies the rule within the Policy.
+	Name string
+	// Priority decides between rules that match: the highest wins.
+	Priority int32
+	// Patterns are the Agent attribute patterns, as JSON, any of which matches.
+	Patterns []string
+	// Config describes the Workflow the rule creates.
+	Config []InfoRow
+	Tasks  []TaskRef
+}
+
+// PolicyDetail is the data for the Policy detail page.
+type PolicyDetail struct {
+	Name        string
+	Namespace   string
+	CreatedAt   string
+	Labels      map[string]string
+	Annotations map[string]string
+	Details     []InfoRow
+	Rules       []PolicyWorkflowRule
+	// ReferenceAccessYAML is spec.referenceAccess as YAML.
+	ReferenceAccessYAML string
+	SpecYAML            string
+	YAML                string
 }
 
 // Permission represents a Kubernetes RBAC permission for a Tinkerbell resource.
@@ -288,7 +395,6 @@ type HardwareDetail struct {
 	Name            string
 	Namespace       string
 	Interfaces      []HardwareInterface
-	Status          string
 	CreatedAt       string
 	Labels          map[string]string
 	Annotations     map[string]string
@@ -300,7 +406,7 @@ type HardwareDetail struct {
 }
 
 // OOBStatus is health/state info for a component, as reported out-of-band.
-// Mirrors api/v1alpha1/tinkerbell.ComponentStatus, flattened to a value type
+// Mirrors api/v1alpha2/tinkerbell.ComponentStatus, flattened to a value type
 // for template convenience.
 type OOBStatus struct {
 	Health string
@@ -357,9 +463,9 @@ type OOBCPUSocket struct {
 	Slot            string
 	Vendor          string
 	Model           string
-	Cores           uint32
-	Threads         uint32
-	ClockSpeedMHz   uint32
+	Cores           int32
+	Threads         int32
+	ClockSpeedMHz   int32
 	SerialNumber    string
 	FirmwareVersion string
 }
@@ -372,7 +478,7 @@ type OOBMemoryModule struct {
 	SerialNumber    string
 	PartNumber      string
 	SizeBytes       int64
-	SpeedMHz        uint32
+	SpeedMHz        int32
 	FormFactor      string
 	FirmwareVersion string
 }
@@ -391,8 +497,8 @@ type OOBNetworkPort struct {
 	PortID     string
 	MAC        string
 	LinkStatus string
-	SpeedMbps  uint32
-	MTU        uint32
+	SpeedMbps  int32
+	MTU        int32
 }
 
 // MACAddresses joins every port's MAC address for display in a single table
@@ -465,15 +571,15 @@ type OOBGPU struct {
 }
 
 // OutOfBandAttributes is hardware data collected out-of-band via the BMC,
-// mirroring api/v1alpha1/tinkerbell.Attributes (the
+// mirroring api/v1alpha2/tinkerbell.Attributes (the
 // status.attributes.outOfBand subtree). Every field is optional: BMC
 // vendors/protocols vary widely in what they report, so an empty field here
 // reflects what the BMC/collection driver reports, not an error.
 type OutOfBandAttributes struct {
 	LastUpdated        string // pre-formatted, same convention as HardwareDetail.CreatedAt
 	CollectionMethod   string
-	TotalCores         uint32
-	TotalThreads       uint32
+	TotalCores         int32
+	TotalThreads       int32
 	CPUs               []OOBCPUSocket
 	TotalMemoryBytes   int64
 	MemoryModules      []OOBMemoryModule
@@ -492,25 +598,25 @@ type OutOfBandAttributes struct {
 
 // WorkflowDetail is the data for the workflow detail page.
 type WorkflowDetail struct {
-	Name        string
-	Namespace   string
-	TemplateRef string
-	HardwareRef string
-	State       string
-	Disabled    bool
+	Name      string
+	Namespace string
+	// Hardware lists the Hardware the Workflow's Tasks run against, as "namespace/name".
+	Hardware []string
+	State    string
+	Disabled bool
 	// CanUpdate reports whether the current user has permission to enable
 	// this Workflow.
-	CanUpdate         bool
-	Task              string
-	Action            string
-	Agent             string
-	TemplateRendering string
-	CreatedAt         string
-	Labels            map[string]string
-	Annotations       map[string]string
-	SpecYAML          string
-	StatusYAML        string
-	YAML              string
+	CanUpdate   bool
+	Task        string
+	Action      string
+	Agent       string
+	CreatedAt   string
+	Labels      map[string]string
+	Annotations map[string]string
+	Tasks       []TaskRef
+	SpecYAML    string
+	StatusYAML  string
+	YAML        string
 }
 
 // TemplateDetail is the data for the template detail page.
@@ -560,9 +666,12 @@ type BMCMachineDetail struct {
 
 // BMCJobDetail is the data for the BMC job detail page.
 type BMCJobDetail struct {
-	Name        string
-	Namespace   string
-	MachineRef  string
+	Name      string
+	Namespace string
+	// Target and TargetPath are as for BMCJob.
+	Target      string
+	TargetPath  string
+	Operations  string
 	Status      string
 	CompletedAt string
 	CreatedAt   string
@@ -595,6 +704,16 @@ type InfoRow struct {
 	Value string
 	Link  string // If set, Value is rendered as a hyperlink to this URL.
 	Hide  bool
+}
+
+// HasValues reports whether NameValueTable shows any of rows.
+func HasValues(rows []InfoRow) bool {
+	for _, r := range rows {
+		if !r.Hide && r.Value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SchemaField represents a field in a CRD schema for display.
@@ -635,4 +754,13 @@ type DashboardData struct {
 	SelectedVersion   string     // Currently selected API version (e.g., "v1alpha1")
 	AvailableVersions []string   // All available API versions (e.g., ["v1alpha1", "v1alpha2"])
 	BaseURL           string     // URL prefix for HTMX requests
+}
+
+// policyRuleTitle titles the section of the i-th workflowAutoCreation rule of a Policy.
+func policyRuleTitle(i int, rule PolicyWorkflowRule) string {
+	title := "Workflow Auto-Creation Rule " + strconv.Itoa(i+1)
+	if rule.Name != "" {
+		title += ": " + rule.Name
+	}
+	return title + " (priority " + strconv.Itoa(int(rule.Priority)) + ")"
 }

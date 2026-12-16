@@ -2,20 +2,18 @@ package workflow
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/pkg/journal"
-	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestTemplateActions(t *testing.T) {
@@ -263,7 +261,7 @@ func TestTemplateActions(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, err := templateActions(tc.actions, tc.hardware)
+			got, err := templateActions(operationsOf(t, tc.actions), tc.hardware)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("templateActions() error = %v, wantErr %v", err, tc.wantErr)
 				return
@@ -271,435 +269,197 @@ func TestTemplateActions(t *testing.T) {
 			if tc.wantErr {
 				return
 			}
-			if diff := cmp.Diff(tc.wantActions, got); diff != "" {
+			if diff := cmp.Diff(operationsOf(t, tc.wantActions), got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("templateActions() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
 }
 
+// opKinds describes BMC operations as text, for comparing them.
+func opKinds(ops []bmcv2.Operation) []string {
+	var out []string
+	for _, op := range ops {
+		switch {
+		case op.Power != nil:
+			out = append(out, "power:"+string(*op.Power))
+		case op.BootDevice != nil:
+			out = append(out, "boot:"+string(op.BootDevice.Name)+"/"+string(op.BootDevice.Mode))
+		case op.VirtualMedia != nil:
+			out = append(out, "media:"+string(op.VirtualMedia.State)+":"+op.VirtualMedia.URL)
+		default:
+			out = append(out, "other")
+		}
+	}
+	return out
+}
+
+// bootFixture is a native Workflow wf with one task t on the Hardware hw1, in the state given with one
+// action, and the state of its boot operations.
+func bootFixture(t *testing.T, boot *v1alpha2.Boot, task v1alpha2.WorkflowTaskState, hw *v1alpha2.Hardware) (*state, client.Client) {
+	t.Helper()
+	wf := &v1alpha2.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "default", UID: "wf-uid"},
+		Spec: v1alpha2.WorkflowSpec{Tasks: []v1alpha2.WorkflowTask{{
+			Name:    "t",
+			Target:  v1alpha2.WorkflowTaskTarget{HardwareRef: &v1alpha2.SimpleReference{Name: "hw1"}},
+			TaskRef: &v1alpha2.SimpleReference{Name: "task-a"},
+			Boot:    boot,
+		}}},
+	}
+	action := v1alpha2.ActionStatePending
+	if task == v1alpha2.WorkflowTaskStateFinishing {
+		action = v1alpha2.ActionStateSucceeded
+	}
+	started := metav1.NewTime(TestTime.Now())
+	wf.Status = v1alpha2.WorkflowStatus{
+		StartTime: &started,
+		Tasks: []v1alpha2.WorkflowTaskStatus{{
+			Name: "t", ID: "t-id", AgentID: "agent-hw", State: task, StartTime: &started,
+			Actions: []v1alpha2.ActionStatus{{Action: v1alpha2.Action{Name: "a", Image: "alpine"}, ID: "a-id", State: action}},
+		}},
+		Conditions: []metav1.Condition{{Type: v1alpha2.WorkflowConditionSucceeded, Status: metav1.ConditionUnknown, Reason: v1alpha2.ReasonRunning, LastTransitionTime: started}},
+	}
+	c := GetFakeClientBuilder().WithObjects(wf.DeepCopy(), hw).Build()
+	return &state{
+		workflow: wf,
+		client:   c,
+		now:      TestTime.Now,
+		render:   func(context.Context, int) (*v1alpha2.Workflow, error) { return wf, nil },
+	}, c
+}
+
+// netboot reports whether netboot is allowed on the Hardware hw1.
+func netbootAllowed(t *testing.T, c client.Client) bool {
+	t.Helper()
+	hw := &v1alpha2.Hardware{}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "hw1", Namespace: "default"}, hw); err != nil {
+		t.Fatal(err)
+	}
+	d := hw.Spec.NetworkInterfaces[mac1].Netboot.Disabled
+	return d != nil && !*d
+}
+
+// runBoot calls step, as the reconciler does, until done reports the task moved on, completing the Job
+// jobKey, if any, in between. It returns the Job, as it was created.
+func runBoot(t *testing.T, s *state, c client.Client, jobKey types.NamespacedName, step func(context.Context, int) error, done func() bool) *bmcv2.Job {
+	t.Helper()
+	ctx := journal.New(context.Background())
+	var job *bmcv2.Job
+	for i := 0; i < 10 && !done(); i++ {
+		if err := step(ctx, 0); err != nil {
+			t.Fatal(err)
+		}
+		if j := completeJob(t, c, jobKey); j != nil && job == nil {
+			job = j
+		}
+	}
+	if !done() {
+		t.Fatalf("the boot operations did not finish: %+v", s.workflow.Status.Tasks[0])
+	}
+	return job
+}
+
 func TestPrepareWorkflow(t *testing.T) {
+	const iso = "http://example.com/hook.iso"
 	tests := map[string]struct {
-		wantResult   reconcile.Result
-		wantError    bool
-		hardware     *v1alpha1.Hardware
-		wantHardware *v1alpha1.Hardware
-		workflow     *v1alpha1.Workflow
-		wantWorkflow *v1alpha1.Workflow
-		job          *bmc.Job
+		boot *v1alpha2.Boot
+		hw   func(*v1alpha2.Hardware)
+		// wantJob is the name of the Job that runs, "" for none.
+		wantJob string
+		wantOps []string
+		// wantNetboot is whether netboot is allowed afterwards.
+		wantNetboot bool
+		wantErr     bool
 	}{
-		"nothing to do": {
-			wantResult:   reconcile.Result{},
-			hardware:     &v1alpha1.Hardware{},
-			wantHardware: &v1alpha1.Hardware{},
-			workflow:     &v1alpha1.Workflow{},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					State: v1alpha1.WorkflowStatePending,
-				},
-			},
-		},
-		"toggle allowPXE": {
-			wantResult: reconcile.Result{},
-			hardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(false),
-							},
-						},
-					},
-				},
-			},
-			wantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					Interfaces: []v1alpha1.Interface{
-						{
-							Netboot: &v1alpha1.Netboot{
-								AllowPXE: valueToPointer(true),
-							},
-						},
-					},
-				},
-			},
-			workflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-workflow",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "test-hardware",
-					BootOptions: v1alpha1.BootOptions{
-						ToggleAllowNetboot: true,
-					},
-				},
-			},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					State: v1alpha1.WorkflowStatePending,
-					BootOptions: v1alpha1.BootOptionsStatus{
-						AllowNetboot: v1alpha1.AllowNetbootStatus{
-							ToggledTrue: true,
-						},
-					},
-					Conditions: []v1alpha1.WorkflowCondition{
-						{
-							Type:    v1alpha1.ToggleAllowNetbootTrue,
-							Status:  metav1.ConditionTrue,
-							Reason:  reasonComplete,
-							Message: "set allowPXE to true",
-						},
-					},
-				},
-			},
+		"nothing to do": {},
+		"toggle netboot": {
+			boot:        &v1alpha2.Boot{NetbootPolicy: v1alpha2.NetbootPolicyEnabledDuringTask},
+			wantNetboot: true,
 		},
 		"boot mode netboot": {
-			wantResult: reconcile.Result{Requeue: true},
-			hardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
+			boot:    &v1alpha2.Boot{Method: v1alpha2.BootMethodNetboot},
+			wantJob: "netboot-wf",
+			wantOps: []string{"power:Off", "boot:PXE/UEFI", "power:On"},
+		},
+		"boot mode netboot on BIOS Hardware": {
+			boot: &v1alpha2.Boot{Method: v1alpha2.BootMethodNetboot},
+			hw: func(hw *v1alpha2.Hardware) {
+				hw.Spec.Platform = &v1alpha2.Platform{Firmware: v1alpha2.FirmwareInterfaceBIOS}
 			},
-			wantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			workflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-workflow",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "test-hardware",
-					BootOptions: v1alpha1.BootOptions{
-						BootMode: v1alpha1.BootModeNetboot,
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameNetboot): {ExistingJobDeleted: true},
-						},
-					},
-				},
-			},
-			job: &bmc.Job{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      fmt.Sprintf("%s-test-workflow", jobNameCustombootPost),
-					Namespace: "default",
-				},
-				Spec:   bmc.JobSpec{},
-				Status: bmc.JobStatus{},
-			},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameNetboot): {ExistingJobDeleted: true},
-						},
-					},
-					Conditions: []v1alpha1.WorkflowCondition{
-						{
-							Type:    "BootJobSetupComplete",
-							Status:  "True",
-							Reason:  reasonCreated,
-							Message: messageJobCreated,
-						},
-					},
-				},
-			},
+			wantJob: "netboot-wf",
+			wantOps: []string{"power:Off", "boot:PXE/BIOS", "power:On"},
 		},
 		"boot mode iso": {
-			wantResult: reconcile.Result{Requeue: true},
-			hardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			wantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			workflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-workflow",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "test-hardware",
-					BootOptions: v1alpha1.BootOptions{
-						BootMode: v1alpha1.BootModeISO,
-						ISOURL:   "http://example.com",
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameISOMount): {ExistingJobDeleted: true},
-						},
-					},
-				},
-			},
-			job: &bmc.Job{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      fmt.Sprintf("%s-test-workflow", jobNameCustombootPost),
-					Namespace: "default",
-				},
-				Spec:   bmc.JobSpec{},
-				Status: bmc.JobStatus{},
-			},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameISOMount): {ExistingJobDeleted: true},
-						},
-					},
-					Conditions: []v1alpha1.WorkflowCondition{
-						{
-							Type:    "BootJobSetupComplete",
-							Status:  "True",
-							Reason:  reasonCreated,
-							Message: messageJobCreated,
-						},
-					},
-				},
-			},
+			boot:    &v1alpha2.Boot{Method: v1alpha2.BootMethodISOBoot, ISOBoot: &v1alpha2.ISOBoot{URL: iso}},
+			wantJob: "iso-mount-wf",
+			wantOps: []string{"power:Off", "media:Ejected:", "media:Inserted:" + iso, "boot:CDROM/UEFI", "power:On"},
+		},
+		"boot mode iso from the Hardware's osie": {
+			boot:    &v1alpha2.Boot{Method: v1alpha2.BootMethodISOBoot},
+			hw:      func(hw *v1alpha2.Hardware) { hw.Spec.OSIE = &v1alpha2.OSIE{ISOURL: "http://example.com/osie.iso"} },
+			wantJob: "iso-mount-wf",
+			wantOps: []string{"power:Off", "media:Ejected:", "media:Inserted:http://example.com/osie.iso", "boot:CDROM/UEFI", "power:On"},
+		},
+		"boot mode iso without a URL": {
+			boot:    &v1alpha2.Boot{Method: v1alpha2.BootMethodISOBoot},
+			wantErr: true,
 		},
 		"boot mode customboot": {
-			wantResult: reconcile.Result{Requeue: true},
-			hardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			wantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			workflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-workflow",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "test-hardware",
-					BootOptions: v1alpha1.BootOptions{
-						BootMode: v1alpha1.BootModeCustomboot,
-						CustombootConfig: v1alpha1.CustombootConfig{
-							PreparingActions: []bmc.Action{
-								{
-									PowerAction: valueToPointer(bmc.PowerOn),
-								},
-							},
-							PostActions: []bmc.Action{
-								{
-									PowerAction: valueToPointer(bmc.PowerHardOff),
-								},
-							},
-						},
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameCustombootPreparing): {ExistingJobDeleted: true},
-						},
-					},
-				},
-			},
-			job: &bmc.Job{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      fmt.Sprintf("%s-test-workflow", jobNameCustombootPost),
-					Namespace: "default",
-				},
-				Spec:   bmc.JobSpec{},
-				Status: bmc.JobStatus{},
-			},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							fmt.Sprintf("%s-test-workflow", jobNameCustombootPreparing): {ExistingJobDeleted: true},
-						},
-					},
-					Conditions: []v1alpha1.WorkflowCondition{
-						{
-							Type:    "BootJobSetupComplete",
-							Status:  "True",
-							Reason:  reasonCreated,
-							Message: messageJobCreated,
-						},
-					},
-				},
-			},
+			boot: &v1alpha2.Boot{Method: v1alpha2.BootMethodCustomBoot, CustomBoot: &v1alpha2.CustomBoot{
+				PreOperations:  []bmcv2.Operation{{Power: valueToPointer(bmcv2.PowerOperationOn)}},
+				PostOperations: []bmcv2.Operation{{Power: valueToPointer(bmcv2.PowerOperationOff)}},
+			}},
+			wantJob: "customboot-preparing-wf",
+			wantOps: []string{"power:On"},
 		},
 		"boot mode customboot no preparing actions": {
-			// Cleanup of any leftover Job runs on a fresh Workflow's first reconcile even with no
-			// actions; the no-actions early return happens on the next one.
-			wantResult: reconcile.Result{Requeue: true},
-			hardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			wantHardware: &v1alpha1.Hardware{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-hardware",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.HardwareSpec{
-					BMCRef: &v1.TypedLocalObjectReference{
-						Name: "test-bmc",
-						Kind: "machine.bmc.tinkerbell.org",
-					},
-				},
-			},
-			workflow: &v1alpha1.Workflow{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-workflow",
-					Namespace: "default",
-				},
-				Spec: v1alpha1.WorkflowSpec{
-					HardwareRef: "test-hardware",
-					BootOptions: v1alpha1.BootOptions{
-						BootMode: v1alpha1.BootModeCustomboot,
-						CustombootConfig: v1alpha1.CustombootConfig{
-							PostActions: []bmc.Action{
-								{
-									PowerAction: valueToPointer(bmc.PowerHardOff),
-								},
-							},
-						},
-					},
-				},
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{},
-					},
-				},
-			},
-			wantWorkflow: &v1alpha1.Workflow{
-				Status: v1alpha1.WorkflowStatus{
-					BootOptions: v1alpha1.BootOptionsStatus{
-						Jobs: map[string]v1alpha1.JobStatus{
-							"customboot-preparing-test-workflow": {ExistingJobDeleted: true},
-						},
-					},
-				},
-			},
+			boot: &v1alpha2.Boot{Method: v1alpha2.BootMethodCustomBoot, CustomBoot: &v1alpha2.CustomBoot{
+				PostOperations: []bmcv2.Operation{{Power: valueToPointer(bmcv2.PowerOperationOff)}},
+			}},
 		},
 	}
-
-	for name, tc := range tests {
+	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			scheme := runtime.NewScheme()
-			bmc.AddToScheme(scheme)
-			v1alpha1.AddToScheme(scheme)
-			ro := []runtime.Object{}
-			if tc.hardware != nil {
-				ro = append(ro, tc.hardware)
+			hw := nativeHardware()
+			if tt.hw != nil {
+				tt.hw(hw)
 			}
-			if tc.workflow != nil {
-				ro = append(ro, tc.workflow)
+			s, c := bootFixture(t, tt.boot, v1alpha2.WorkflowTaskStatePreparing, hw)
+			ctx := journal.New(context.Background())
+			if tt.wantErr {
+				if _, err := s.prepareTask(ctx, 0); err == nil {
+					t.Fatal("want an error")
+				}
+				return
 			}
-			clientBuilder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.Hardware{}, &v1alpha1.Template{}, &v1alpha1.Workflow{}, &v1alpha1.WorkflowRuleSet{}, &bmc.Job{}, &bmc.Machine{}, &bmc.Task{}).WithRuntimeObjects(ro...)
-			if tc.job != nil {
-				clientBuilder.WithRuntimeObjects(tc.job)
-			}
-			s := &state{
-				workflow: tc.workflow,
-				client:   clientBuilder.Build(),
-			}
-			ctx := context.Background()
-			ctx = journal.New(ctx)
-			result, err := s.prepareWorkflow(ctx)
-			if (err != nil) != tc.wantError {
-				t.Errorf("expected error: %v, got: %v", tc.wantError, err)
-			}
-			if diff := cmp.Diff(result, tc.wantResult); diff != "" {
-				t.Errorf("unexpected result (-want +got):\n%s", diff)
-				t.Logf("journal: %v", journal.Journal(ctx))
-			}
+			step := func(ctx context.Context, j int) error { _, err := s.prepareTask(ctx, j); return err }
+			done := func() bool { return s.workflow.Status.Tasks[0].State != v1alpha2.WorkflowTaskStatePreparing }
+			job := runBoot(t, s, c, types.NamespacedName{Name: tt.wantJob, Namespace: "default"}, step, done)
 
-			// get the Hardware object in cluster
-			gotHardware := &v1alpha1.Hardware{}
-			if err := s.client.Get(ctx, types.NamespacedName{Name: tc.hardware.Name, Namespace: tc.hardware.Namespace}, gotHardware); err != nil {
-				t.Fatalf("error getting hardware: %v", err)
+			if got := s.workflow.Status.Tasks[0].State; got != v1alpha2.WorkflowTaskStateWaitingForAgent {
+				t.Errorf("task state = %s, want it waiting for its Agent", got)
 			}
-			if diff := cmp.Diff(gotHardware.Spec, tc.wantHardware.Spec); diff != "" {
-				t.Errorf("unexpected hardware (-want +got):\n%s", diff)
-				for _, entry := range journal.Journal(ctx) {
-					t.Logf("journal: %+v", entry)
+			if tt.wantJob == "" {
+				if job != nil {
+					t.Errorf("Job %s created, want none", job.Name)
+				}
+			} else {
+				if job == nil {
+					t.Fatalf("Job %s was not created", tt.wantJob)
+				}
+				if d := cmp.Diff(tt.wantOps, opKinds(job.Spec.Operations)); d != "" {
+					t.Errorf("operations (-want +got):\n%s", d)
+				}
+				if !metav1.IsControlledBy(job, s.workflow) || job.Labels["tink-controller-auto-created"] != "true" || job.Spec.HardwareRef == nil || job.Spec.HardwareRef.Name != "hw1" {
+					t.Errorf("job = %+v, want it owned by the Workflow, labelled, and for hw1", job.ObjectMeta)
 				}
 			}
-
-			if diff := cmp.Diff(tc.workflow.Status, tc.wantWorkflow.Status, cmpopts.IgnoreFields(v1alpha1.WorkflowCondition{}, "Time")); diff != "" {
-				t.Errorf("unexpected workflow status (-want +got):\n%s", diff)
-				for _, entry := range journal.Journal(ctx) {
-					t.Logf("journal: %+v", entry)
-				}
+			if got := netbootAllowed(t, c); got != tt.wantNetboot {
+				t.Errorf("netboot allowed = %v, want %v", got, tt.wantNetboot)
+			}
+			if tt.wantNetboot && s.workflow.Status.Tasks[0].Boot.NetbootEnabledTime == nil {
+				t.Error("netbootEnabledTime was not recorded")
 			}
 		})
 	}

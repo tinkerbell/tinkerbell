@@ -9,6 +9,7 @@ import (
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -242,9 +243,9 @@ func TestMachineControllerSkipsStatusUpdates(t *testing.T) {
 
 	contacted := make(chan string, 2)
 	connect := newTestClient(&testProvider{Powerstate: "on"})
-	bmcClient := func(ctx context.Context, log logr.Logger, host, username, password string, opts *controller.BMCOptions) (*bmclib.Client, error) {
-		contacted <- host
-		return connect(ctx, log, host, username, password, opts)
+	bmcClient := func(ctx context.Context, log logr.Logger, conn *bmcv2.Connection, creds controller.Credentials) (*bmclib.Client, error) {
+		contacted <- conn.Host
+		return connect(ctx, log, conn, creds)
 	}
 
 	informer := &watchedInformer{

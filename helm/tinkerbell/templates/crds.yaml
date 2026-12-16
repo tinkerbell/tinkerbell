@@ -1,0 +1,19 @@
+{{- if .Values.crds.enabled }}
+{{- if not .Values.webhook.enabled }}
+  {{- fail "crds.enabled requires webhook.enabled: the CRDs point the API server at the conversion webhook" }}
+{{- end }}
+{{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+{{- $crd := $.Files.Get $path | fromYaml }}
+{{- /* Uninstalling the release must not delete the CRDs, and with them every object. */}}
+{{- $annotations := dict "helm.sh/resource-policy" "keep" }}
+{{- if gt (len $crd.spec.versions) 1 }}
+{{- $webhook := printf "%s-webhook" $.Values.name }}
+{{- $_ := set $annotations "cert-manager.io/inject-ca-from" (printf "%s/%s" $.Release.Namespace $webhook) }}
+{{- $service := dict "namespace" $.Release.Namespace "name" $webhook "path" "/convert" }}
+{{- $_ := set $crd.spec "conversion" (dict "strategy" "Webhook" "webhook" (dict "clientConfig" (dict "service" $service) "conversionReviewVersions" (list "v1"))) }}
+{{- end }}
+{{- $_ := set $crd.metadata "annotations" (merge $annotations $crd.metadata.annotations) }}
+---
+{{ toYaml $crd }}
+{{- end }}
+{{- end }}
