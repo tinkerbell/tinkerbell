@@ -837,6 +837,9 @@ type Product struct {
 	Model string `json:"model,omitempty"`
 	//+optional
 	SerialNumber string `json:"serialNumber,omitempty"`
+	// UUID is the system (SMBIOS) UUID as reported by the BMC.
+	//+optional
+	UUID string `json:"uuid,omitempty"`
 	//+optional
 	Status *ComponentStatus `json:"status,omitempty"`
 }

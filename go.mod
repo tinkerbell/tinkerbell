@@ -332,3 +332,5 @@ replace (
 	k8s.io/sample-controller => k8s.io/sample-controller v0.36.7
 	k8s.io/streaming => k8s.io/streaming v0.36.7
 )
+
+replace github.com/bmc-toolbox/bmclib/v2 => github.com/mcanevet/bmclib/v2 v2.3.6-0.20261216150042-a9e45275a36c
