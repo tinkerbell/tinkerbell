@@ -197,16 +197,11 @@ generate-proto: $(BUF_FQP) $(PROTOC_GEN_GO_GRPC_FQP) $(PROTOC_GEN_GO_FQP) ## Gen
 	$(MAKE) fmt
 
 # Kubernetes CRD generation
-.PHONY: manifests-v1alpha1
-manifests-v1alpha1: $(CONTROLLER_GEN_FQP) ## Generate v1alpha1 CRDs
-	(cd api/v1alpha1; $(CONTROLLER_GEN_FQP) crd webhook paths="./..." output:crd:artifacts:config=../../crd/bases/v1alpha1)
-
-.PHONY: manifests-v1alpha2
-manifests-v1alpha2: $(CONTROLLER_GEN_FQP) ## Generate v1alpha2 CRDs
-	(cd api/v1alpha2; $(CONTROLLER_GEN_FQP) crd webhook paths="./..." output:crd:artifacts:config=../../crd/bases/v1alpha2)
-
+# Hardware, Workflow and Job serve v1alpha1 and v1alpha2 from one CRD, so
+# controller-gen runs over the whole api module.
 .PHONY: manifests
-manifests: manifests-v1alpha1 manifests-v1alpha2 ## Generate all CRDs
+manifests: $(CONTROLLER_GEN_FQP) ## Generate all CRDs
+	(cd api; $(CONTROLLER_GEN_FQP) crd webhook paths="./..." output:crd:artifacts:config=../crd/bases)
 
 # controller-gen must run inside the nested api/ module: every +kubebuilder:object
 # type lives in the github.com/tinkerbell/tinkerbell/api module, which the root

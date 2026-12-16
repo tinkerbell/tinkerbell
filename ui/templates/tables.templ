@@ -91,6 +91,36 @@ templ TemplateContentArea(templateData TemplatePageData) {
 	</div>
 }
 
+templ TaskContentArea(taskData TaskPageData) {
+	<div class="p-6 bg-gray-50 dark:bg-darkBg">
+		<!-- Page Header -->
+		<div class="mb-6">
+			<h1 class="text-2xl font-light text-gray-900 dark:text-white">Tasks</h1>
+			<p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Reusable Actions that Workflows run on Hardware</p>
+		</div>
+
+		<!-- Tasks Table Card -->
+		<div id="tasks-content">
+			@TaskTableContent(taskData)
+		</div>
+	</div>
+}
+
+templ PolicyContentArea(policyData PolicyPageData) {
+	<div class="p-6 bg-gray-50 dark:bg-darkBg">
+		<!-- Page Header -->
+		<div class="mb-6">
+			<h1 class="text-2xl font-light text-gray-900 dark:text-white">Policies</h1>
+			<p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Rules for automatic Workflow creation and reference access</p>
+		</div>
+
+		<!-- Policies Table Card -->
+		<div id="policies-content">
+			@PolicyTableContent(policyData)
+		</div>
+	</div>
+}
+
 templ BMCMachineContentArea(machineData BMCMachinePageData) {
 	<div class="p-6 bg-gray-50 dark:bg-darkBg">
 		<!-- Page Header -->
@@ -204,7 +234,7 @@ templ WorkflowTableContent(workflowData WorkflowPageData) {
 					<tr>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Name</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Namespace</th>
-						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Template</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Tasks</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">State</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Age</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Manage</th>
@@ -250,8 +280,10 @@ templ WorkflowTableRow(wf Workflow) {
 			<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-darkBorderSoft dark:text-gray-300">{ wf.Namespace }</span>
 		</td>
 		<td class="px-6 py-4 whitespace-nowrap text-sm">
-			if wf.TemplateRef != "" {
-				<a href={ templ.SafeURL("/templates/" + wf.Namespace + "/" + wf.TemplateRef) } class="text-tink-teal-600 hover:text-tink-teal-700 dark:text-tink-teal-400 dark:hover:text-tink-teal-300 hover:underline" onclick="event.stopPropagation()">{ wf.TemplateRef }</a>
+			for _, t := range wf.Tasks {
+				<div>
+					<a href={ templ.SafeURL("/tasks/" + wf.Namespace + "/" + t) } class="text-tink-teal-600 hover:text-tink-teal-700 dark:text-tink-teal-400 dark:hover:text-tink-teal-300 hover:underline" onclick="event.stopPropagation()">{ t }</a>
+				</div>
 			}
 		</td>
 		<td class="px-6 py-4 whitespace-nowrap">
@@ -341,6 +373,88 @@ templ TemplateTableContent(templateData TemplatePageData) {
 	}
 }
 
+templ TaskTableContent(taskData TaskPageData) {
+	@TableCard() {
+		@TableCardHeader(taskData.Pagination.TotalItems, "Tasks")
+		<div class="overflow-x-auto">
+			<table class="min-w-full divide-y divide-gray-200 dark:divide-darkBorder">
+				<thead class="bg-gray-50 dark:bg-darkBg/50">
+					<tr>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Name</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Namespace</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Actions</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Age</th>
+					</tr>
+				</thead>
+				<tbody class="bg-white dark:bg-darkNav divide-y divide-gray-100 dark:divide-darkBorder">
+					for _, task := range taskData.Tasks {
+					<tr class="hover:bg-gray-50 dark:hover:bg-darkBorder/50 cursor-pointer transition-colors clickable-row" data-href={ "/tasks/" + task.Namespace + "/" + task.Name }>
+						<td class="px-6 py-4 whitespace-nowrap">
+							<div class="flex items-center">
+								<div class="flex-shrink-0 h-8 w-8 rounded-md bg-tink-teal-50 dark:bg-tink-teal-900/30 flex items-center justify-center">@templ.Raw(tasksIcon())</div>
+								<span class="ml-3 text-sm font-medium text-gray-900 dark:text-white">{ task.Name }</span>
+							</div>
+						</td>
+						<td class="px-6 py-4 whitespace-nowrap"><span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-darkBorderSoft dark:text-gray-300">{ task.Namespace }</span></td>
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">{ strconv.Itoa(task.Actions) }</td>
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{ task.CreatedAt }</td>
+					</tr>
+					}
+					if len(taskData.Tasks) == 0 {
+						<tr><td colspan="4" class="px-6 py-12 text-center"><div class="flex flex-col items-center"><div class="h-12 w-12 rounded-full bg-gray-100 dark:bg-darkBorderSoft flex items-center justify-center mb-4">@templ.Raw(tasksIcon())</div><p class="text-sm font-medium text-gray-900 dark:text-white">No Tasks found</p></div></td></tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		@TableCardFooter(taskData.Pagination)
+	}
+}
+
+templ PolicyTableContent(policyData PolicyPageData) {
+	@TableCard() {
+		@TableCardHeader(policyData.Pagination.TotalItems, "Policies")
+		<div class="overflow-x-auto">
+			<table class="min-w-full divide-y divide-gray-200 dark:divide-darkBorder">
+				<thead class="bg-gray-50 dark:bg-darkBg/50">
+					<tr>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Name</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Namespace</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Workflow Rules</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Reference Access</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Age</th>
+					</tr>
+				</thead>
+				<tbody class="bg-white dark:bg-darkNav divide-y divide-gray-100 dark:divide-darkBorder">
+					for _, p := range policyData.Policies {
+					<tr class="hover:bg-gray-50 dark:hover:bg-darkBorder/50 cursor-pointer transition-colors clickable-row" data-href={ "/policies/" + p.Namespace + "/" + p.Name }>
+						<td class="px-6 py-4 whitespace-nowrap">
+							<div class="flex items-center">
+								<div class="flex-shrink-0 h-8 w-8 rounded-md bg-tink-teal-50 dark:bg-tink-teal-900/30 flex items-center justify-center">@templ.Raw(policiesIcon())</div>
+								<span class="ml-3 text-sm font-medium text-gray-900 dark:text-white">{ p.Name }</span>
+							</div>
+						</td>
+						<td class="px-6 py-4 whitespace-nowrap"><span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-darkBorderSoft dark:text-gray-300">{ p.Namespace }</span></td>
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">{ strconv.Itoa(p.WorkflowRules) }</td>
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
+							if p.ReferenceAccess {
+								Yes
+							} else {
+								No
+							}
+						</td>
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{ p.CreatedAt }</td>
+					</tr>
+					}
+					if len(policyData.Policies) == 0 {
+						<tr><td colspan="5" class="px-6 py-12 text-center"><div class="flex flex-col items-center"><div class="h-12 w-12 rounded-full bg-gray-100 dark:bg-darkBorderSoft flex items-center justify-center mb-4">@templ.Raw(policiesIcon())</div><p class="text-sm font-medium text-gray-900 dark:text-white">No Policies found</p></div></td></tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		@TableCardFooter(policyData.Pagination)
+	}
+}
+
 templ BMCMachineTableContent(machineData BMCMachinePageData) {
 	@TableCard() {
 		@TableCardHeader(machineData.Pagination.TotalItems, "Machines")
@@ -389,7 +503,8 @@ templ BMCJobTableContent(jobData BMCJobPageData) {
 					<tr>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Name</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Namespace</th>
-						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Machine</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Target</th>
+						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Operations</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Status</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Completed</th>
 						<th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider">Age</th>
@@ -405,14 +520,19 @@ templ BMCJobTableContent(jobData BMCJobPageData) {
 							</div>
 						</td>
 						<td class="px-6 py-4 whitespace-nowrap"><span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-darkBorderSoft dark:text-gray-300">{ job.Namespace }</span></td>
-						<td class="px-6 py-4 whitespace-nowrap text-sm"><a href={ templ.SafeURL("/bmc/machines/" + job.MachineRef) } class="text-tink-teal-600 dark:text-tink-teal-400 hover:text-tink-teal-800 dark:hover:text-tink-teal-300 hover:underline" onclick="event.stopPropagation()">{ job.MachineRef }</a></td>
+						if job.TargetPath != "" {
+						<td class="px-6 py-4 whitespace-nowrap text-sm"><a href={ templ.SafeURL(job.TargetPath) } class="text-tink-teal-600 dark:text-tink-teal-400 hover:text-tink-teal-800 dark:hover:text-tink-teal-300 hover:underline" onclick="event.stopPropagation()">{ job.Target }</a></td>
+						} else {
+						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">{ job.Target }</td>
+						}
+						<td class="px-6 py-4 text-sm text-gray-600 dark:text-gray-300">{ job.Operations }</td>
 						<td class="px-6 py-4 whitespace-nowrap">@StatusBadge(job.Status)</td>
 						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{ job.CompletedAt }</td>
 						<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{ job.CreatedAt }</td>
 					</tr>
 					}
 					if len(jobData.Jobs) == 0 {
-						<tr><td colspan="6" class="px-6 py-12 text-center"><div class="flex flex-col items-center"><div class="h-12 w-12 rounded-full bg-gray-100 dark:bg-darkBorderSoft flex items-center justify-center mb-4">@templ.Raw(jobsIcon())</div><p class="text-sm font-medium text-gray-900 dark:text-white">No Jobs found</p></div></td></tr>
+						<tr><td colspan="7" class="px-6 py-12 text-center"><div class="flex flex-col items-center"><div class="h-12 w-12 rounded-full bg-gray-100 dark:bg-darkBorderSoft flex items-center justify-center mb-4">@templ.Raw(jobsIcon())</div><p class="text-sm font-medium text-gray-900 dark:text-white">No Jobs found</p></div></td></tr>
 					}
 				</tbody>
 			</table>

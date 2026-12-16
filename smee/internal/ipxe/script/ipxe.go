@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
@@ -341,6 +343,15 @@ func (h *Handler) defaultScript(span trace.Span, hw hardware.Info, settings fami
 	if h.InitrdName != "" {
 		auto.InitrdName = h.InitrdName + "-" + arch
 	}
+	if hw.OSIE.KernelURL != "" || hw.OSIE.InitrdURL != "" {
+		kernelDir, kernelName := osieLocation(hw.OSIE.KernelURL, settings.downloadURL, auto.KernelName)
+		initrdDir, initrdName := osieLocation(hw.OSIE.InitrdURL, settings.downloadURL, auto.InitrdName)
+		auto.DownloadURL, auto.KernelName, auto.InitrdName = kernelDir, kernelName, initrdName
+		if initrdDir != kernelDir {
+			auto.InitrdDownloadURL = initrdDir
+		}
+	}
+	// The OSIE location of Hardware created through v1alpha1, as v1alpha1 held it.
 	if hw.OSIE.BaseURL != nil && hw.OSIE.BaseURL.String() != "" {
 		auto.DownloadURL = hw.OSIE.BaseURL.String()
 	}
@@ -356,6 +367,39 @@ func (h *Handler) defaultScript(span trace.Span, hw hardware.Info, settings fami
 	}
 
 	return GenerateTemplate(auto, HookScript)
+}
+
+// osieLocation splits ref, the URL of an OSIE file, into the URL of the
+// directory it is in and its name, the way the iPXE script fetches it
+// ("${download-url}/${kernel}"). An empty ref is defaultName in defaultURL. A
+// relative ref is relative to defaultURL as a directory, the way v1alpha1 file
+// names were relative to the OSIE base URL; one with a leading "/" to its host.
+//
+// ref is not parsed and rebuilt, which would escape the iPXE settings, such as
+// ${arch}, that it may contain.
+func osieLocation(ref, defaultURL, defaultName string) (dir, name string) {
+	switch {
+	case ref == "":
+		return defaultURL, defaultName
+	case isAbsoluteURL(ref):
+		i := strings.LastIndex(ref, "/")
+		if i < strings.Index(ref, "://")+3 {
+			// No path: the default file in that directory.
+			return ref, defaultName
+		}
+		return ref[:i], ref[i+1:]
+	case strings.HasPrefix(ref, "/"):
+		if u, err := url.Parse(defaultURL); err == nil && u.Host != "" {
+			return u.Scheme + "://" + u.Host, strings.TrimPrefix(ref, "/")
+		}
+	}
+	return defaultURL, ref
+}
+
+// isAbsoluteURL reports whether ref is a URL with a scheme and a host.
+func isAbsoluteURL(ref string) bool {
+	u, err := url.Parse(ref)
+	return err == nil && u.Scheme != "" && u.Host != "" && strings.Contains(ref, "://")
 }
 
 // customScript returns the custom script or chain URL if defined in the hardware data otherwise an error.

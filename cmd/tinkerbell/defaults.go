@@ -25,6 +25,7 @@ const (
 	defaultSecondStarPort          = 2222
 	defaultHTTPPort                = 7080
 	defaultHTTPSPort               = 7443
+	defaultWebhookPort             = 9443
 	defaultTinkServerPort          = 42113
 )
 

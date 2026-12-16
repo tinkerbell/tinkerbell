@@ -26,28 +26,32 @@ import (
 	"strings"
 	"time"
 
+	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+
 	"github.com/avast/retry-go/v4"
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
 	bmclibErrs "github.com/bmc-toolbox/bmclib/v2/errors"
 	common "github.com/bmc-toolbox/common"
 	"github.com/ccoveille/go-safecast/v2"
 	"github.com/go-logr/logr"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // defaultInventoryRefreshInterval is how often BMC inventory is refreshed per
-// Machine, unless overridden via NewMachineReconciler. Inventory collection is
-// slow (5-30s on Redfish), so it deliberately does not run on every power-poll
-// reconcile (every machineRequeueInterval/powerCheckInterval) — only once this
-// interval has elapsed since the last successful collection.
+// Machine or Hardware, unless overridden via NewMachineReconciler or
+// NewHardwareReconciler. Inventory collection is slow (5-30s on Redfish), so it
+// deliberately does not run on every power-poll reconcile (every
+// machineRequeueInterval/powerCheckInterval) — only once this interval has
+// elapsed since the last successful collection.
 const defaultInventoryRefreshInterval = 24 * time.Hour
 
-// refreshInventoryAnnotation, when set to "true" on a Machine, forces an immediate
-// inventory refresh regardless of the configured refresh interval.
+// refreshInventoryAnnotation, when set to "true" on a Machine, or on a Hardware
+// whose BMC Rufio polls itself, forces an immediate inventory refresh regardless
+// of the configured refresh interval.
 const refreshInventoryAnnotation = "tinkerbell.org/refresh-inventory"
 
 // disableOutOfBandInventoryAnnotation, when set to "true" on a Hardware, opts
@@ -75,47 +79,53 @@ const disableOutOfBandInventoryAnnotation = "tinkerbell.org/disable-outofband-in
 // make dueForInventoryRefresh flap between calls.
 const inventoryJitterFraction = 0.1
 
-// hardwareBMCRefIndexKey indexes Hardware objects by the name of the Machine
-// their spec.bmcRef points at, so the Machine controller can find its linked
-// Hardware without a full List+filter.
+// hardwareBMCRefIndexKey indexes v1alpha2 Hardware by the name of the bmc
+// Machine their v1alpha1 spec.bmcRef points at (see HardwareBMCRef of the v1alpha1 API package),
+// so the Machine controller can find its linked Hardware without a full
+// List+filter.
 const hardwareBMCRefIndexKey = ".spec.bmcRef.name"
 
 // hardwareBMCRefIndexFunc is the IndexerFunc for hardwareBMCRefIndexKey.
 func hardwareBMCRefIndexFunc(obj ctrlclient.Object) []string {
 	hw, ok := obj.(*tinkerbell.Hardware)
-	if !ok || hw.Spec.BMCRef == nil {
+	if !ok {
 		return nil
 	}
-	return []string{hw.Spec.BMCRef.Name}
+	ref := v1alpha1.HardwareBMCRef(hw)
+	if ref == nil {
+		return nil
+	}
+	return []string{ref.Name}
 }
 
 // dueForInventoryRefresh returns true if inventory has never been collected, is
-// stale (older than interval, plus a per-Machine jitter — see
+// stale (older than interval, plus a per-source jitter — see
 // inventoryJitterFraction), or a manual refresh was explicitly requested via
-// refreshInventoryAnnotation.
-func dueForInventoryRefresh(hw *tinkerbell.Hardware, bm *bmc.Machine, interval time.Duration) bool {
-	if bm.Annotations[refreshInventoryAnnotation] == trueString {
+// refreshInventoryAnnotation. source is the object whose BMC is polled: the
+// Machine, or the Hardware itself when it has its own BMC connection.
+func dueForInventoryRefresh(hw *tinkerbell.Hardware, source metav1.Object, interval time.Duration) bool {
+	if source.GetAnnotations()[refreshInventoryAnnotation] == trueString {
 		return true
 	}
 	inv := outOfBandAttributes(hw)
 	if inv == nil || inv.LastUpdated == nil {
 		return true
 	}
-	return time.Since(inv.LastUpdated.Time) > interval+inventoryJitter(bm, interval)
+	return time.Since(inv.LastUpdated.Time) > interval+inventoryJitter(source, interval)
 }
 
-// inventoryJitter returns a deterministic per-Machine offset in
+// inventoryJitter returns a deterministic per-source offset in
 // [-interval*inventoryJitterFraction, +interval*inventoryJitterFraction],
-// derived from a hash of the Machine's namespace/name so it is stable across
+// derived from a hash of the source's namespace/name so it is stable across
 // calls without needing to persist any extra state.
-func inventoryJitter(bm *bmc.Machine, interval time.Duration) time.Duration {
+func inventoryJitter(source metav1.Object, interval time.Duration) time.Duration {
 	maxJitter := float64(interval) * inventoryJitterFraction
 	if maxJitter <= 0 {
 		return 0
 	}
 
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(bm.Namespace + "/" + bm.Name))
+	_, _ = h.Write([]byte(source.GetNamespace() + "/" + source.GetName()))
 	// Normalize the 32-bit hash to [0, 1) and scale into [-maxJitter, +maxJitter).
 	// Using float64 here (rather than an integer modulo by 2*maxJitter) avoids
 	// truncating 2*maxJitter through a uint32 conversion, which for interval
@@ -136,20 +146,22 @@ func outOfBandAttributes(hw *tinkerbell.Hardware) *tinkerbell.Attributes {
 }
 
 // clearRefreshInventoryAnnotation removes refreshInventoryAnnotation from the
-// Machine after a successful inventory collection, so a manually-requested
-// refresh doesn't keep forcing collection on every reconcile if the caller
-// forgets to remove the annotation themselves.
-func (r *MachineReconciler) clearRefreshInventoryAnnotation(ctx context.Context, logger logr.Logger, bm *bmc.Machine) {
-	if bm.Annotations[refreshInventoryAnnotation] != trueString {
+// source (the Machine, or the Hardware itself) after a successful inventory
+// collection, so a manually-requested refresh doesn't keep forcing collection on
+// every reconcile if the caller forgets to remove the annotation themselves.
+func clearRefreshInventoryAnnotation(ctx context.Context, c ctrlclient.Client, recorder events.EventRecorder, logger logr.Logger, source ctrlclient.Object, timer retry.Timer) {
+	if source.GetAnnotations()[refreshInventoryAnnotation] != trueString {
 		return
 	}
 	// Patch a copy: Patch writes the server's response into the object it's given, and that
-	// response holds the status from before this reconcile. Patching bm would wipe the status this
-	// reconcile set on it, before patchStatus sends it. bm drops the annotation only after the
+	// response holds the status from before this reconcile. Patching source would wipe the status
+	// this reconcile set on it, before it is sent. source drops the annotation only after the
 	// server has.
-	m := bm.DeepCopy()
-	patch := ctrlclient.MergeFrom(m.DeepCopy())
-	delete(m.Annotations, refreshInventoryAnnotation)
+	m := source.DeepCopyObject().(ctrlclient.Object)                      //nolint:forcetypeassert // a client.Object's deep copy is one.
+	patch := ctrlclient.MergeFrom(m.DeepCopyObject().(ctrlclient.Object)) //nolint:forcetypeassert // a client.Object's deep copy is one.
+	annotations := m.GetAnnotations()
+	delete(annotations, refreshInventoryAnnotation)
+	m.SetAnnotations(annotations)
 	// Retried: dueForInventoryRefresh treats refreshInventoryAnnotation as an
 	// unconditional override, so an un-retried, transiently-failed Patch here
 	// would leave it set on the server and force a full (5-30s) BMC inventory
@@ -157,42 +169,43 @@ func (r *MachineReconciler) clearRefreshInventoryAnnotation(ctx context.Context,
 	// cadence, not inventoryRefreshInterval — until some later attempt
 	// happens to succeed.
 	opts := []retry.Option{retry.Attempts(3), retry.Delay(500 * time.Millisecond), retry.Context(ctx)}
-	if r.retryTimer != nil {
-		opts = append(opts, retry.WithTimer(r.retryTimer))
+	if timer != nil {
+		opts = append(opts, retry.WithTimer(timer))
 	}
 	if err := retry.Do(func() error {
-		return r.client.Patch(ctx, m, patch)
+		return c.Patch(ctx, m, patch)
 	}, opts...); err != nil {
 		logger.Error(err, "failed to clear refresh-inventory annotation after successful collection")
-		r.recorder.Eventf(bm, nil, corev1.EventTypeWarning, "ClearRefreshAnnotationFailed", "ClearRefreshInventoryAnnotation", "clear refresh-inventory annotation: %v", err)
+		recorder.Eventf(source, nil, corev1.EventTypeWarning, "ClearRefreshAnnotationFailed", "ClearRefreshInventoryAnnotation", "clear refresh-inventory annotation: %v", err)
 		return
 	}
-	delete(bm.Annotations, refreshInventoryAnnotation)
+	delete(source.GetAnnotations(), refreshInventoryAnnotation)
 }
 
-// findLinkedHardware returns the Hardware object whose spec.bmcRef points at the
-// given Machine, if any. Returns (nil, nil) if no Hardware references this Machine.
-func (r *MachineReconciler) findLinkedHardware(ctx context.Context, bm *bmc.Machine) (*tinkerbell.Hardware, error) {
+// findLinkedHardware returns the Hardware object whose v1alpha1 spec.bmcRef
+// points at the given Machine, if any. Returns (nil, nil) if no Hardware
+// references this Machine.
+func findLinkedHardware(ctx context.Context, c ctrlclient.Client, namespace, machine string) (*tinkerbell.Hardware, error) {
 	var hwList tinkerbell.HardwareList
-	if err := r.client.List(ctx, &hwList,
-		ctrlclient.InNamespace(bm.Namespace),
-		ctrlclient.MatchingFields{hardwareBMCRefIndexKey: bm.Name},
+	if err := c.List(ctx, &hwList,
+		ctrlclient.InNamespace(namespace),
+		ctrlclient.MatchingFields{hardwareBMCRefIndexKey: machine},
 	); err != nil {
-		return nil, fmt.Errorf("failed to list Hardware for Machine %s/%s: %w", bm.Namespace, bm.Name, err)
+		return nil, fmt.Errorf("failed to list Hardware for Machine %s/%s: %w", namespace, machine, err)
 	}
 	if len(hwList.Items) == 0 {
 		return nil, nil
 	}
 	if len(hwList.Items) > 1 {
-		return nil, fmt.Errorf("ambiguous Hardware link for Machine %s/%s: %d Hardware objects reference it via spec.bmcRef, want at most 1", bm.Namespace, bm.Name, len(hwList.Items))
+		return nil, fmt.Errorf("ambiguous Hardware link for Machine %s/%s: %d Hardware objects reference it via spec.bmcRef, want at most 1", namespace, machine, len(hwList.Items))
 	}
 	return &hwList.Items[0], nil
 }
 
 // reconcileInventory collects BMC inventory using the already-open bmcClient
-// (reused from the power-polling step in doReconcile — no second BMC connection is
-// opened) and writes it to the linked Hardware's status.
-func (r *MachineReconciler) reconcileInventory(ctx context.Context, logger logr.Logger, bmcClient *bmclib.Client, hw *tinkerbell.Hardware) error {
+// (reused from the power-polling step of the caller — no second BMC connection is
+// opened) and writes it to the Hardware's status.
+func reconcileInventory(ctx context.Context, c ctrlclient.Client, logger logr.Logger, bmcClient *bmclib.Client, hw *tinkerbell.Hardware) error {
 	device, err := bmcClient.Inventory(ctx)
 	if errors.Is(err, bmclibErrs.ErrProviderImplementation) {
 		// No provider for this BMC implements inventory (e.g. IPMI-only or
@@ -200,7 +213,7 @@ func (r *MachineReconciler) reconcileInventory(ctx context.Context, logger logr.
 		// so the next one waits a full refresh interval instead of warning on
 		// every power-poll reconcile.
 		logger.V(1).Info("BMC providers do not support inventory collection", "reason", err.Error())
-		return r.applyOutOfBandAttributes(ctx, logger, hw, nil, "")
+		return applyOutOfBandAttributes(ctx, c, logger, hw, nil, "")
 	}
 	if err != nil {
 		return fmt.Errorf("get BMC inventory: %w", err)
@@ -209,14 +222,14 @@ func (r *MachineReconciler) reconcileInventory(ctx context.Context, logger logr.
 	collectionMethod := bmcClient.GetMetadata().SuccessfulProvider
 	sortDevice(device)
 
-	return r.applyOutOfBandAttributes(ctx, logger, hw, device, collectionMethod)
+	return applyOutOfBandAttributes(ctx, c, logger, hw, device, collectionMethod)
 }
 
 // applyOutOfBandAttributes patches Hardware.status.attributes.outOfBand via
 // Server-Side Apply under a dedicated field manager ("machine-controller"), so a
 // future sibling subtree written by another controller stays a disjoint path and
 // the two writers cannot conflict.
-func (r *MachineReconciler) applyOutOfBandAttributes(ctx context.Context, logger logr.Logger, hw *tinkerbell.Hardware, device *common.Device, collectionMethod string) error {
+func applyOutOfBandAttributes(ctx context.Context, c ctrlclient.Client, logger logr.Logger, hw *tinkerbell.Hardware, device *common.Device, collectionMethod string) error {
 	now := metav1.Now()
 	newInventory := attributesFromDevice(device, collectionMethod, &now, logger)
 	// Convert first, normalize second: drop empty components the BMC didn't
@@ -242,7 +255,7 @@ func (r *MachineReconciler) applyOutOfBandAttributes(ctx context.Context, logger
 			newInventory.LastUpdated = &now
 			newInventory.CollectionMethod = collectionMethod
 		}
-		return r.applyHardwareOutOfBand(ctx, hw, newInventory)
+		return applyHardwareOutOfBand(ctx, c, hw, newInventory)
 	}
 
 	// LastUpdated must advance on every successful collection, even when the
@@ -254,14 +267,14 @@ func (r *MachineReconciler) applyOutOfBandAttributes(ctx context.Context, logger
 	// a full interval. The write itself is idempotent under Server-Side Apply,
 	// and it only happens once per refresh interval, so there is no reconcile
 	// hot-loop to guard against.
-	return r.applyHardwareOutOfBand(ctx, hw, newInventory)
+	return applyHardwareOutOfBand(ctx, c, hw, newInventory)
 }
 
 // applyHardwareOutOfBand issues the Server-Side Apply patch for
 // status.attributes.outOfBand and updates hw in place to match, so callers
 // observing hw afterward (e.g. within the same reconcile) see the new value
 // without needing a fresh Get.
-func (r *MachineReconciler) applyHardwareOutOfBand(ctx context.Context, hw *tinkerbell.Hardware, newInventory *tinkerbell.Attributes) error {
+func applyHardwareOutOfBand(ctx context.Context, c ctrlclient.Client, hw *tinkerbell.Hardware, newInventory *tinkerbell.Attributes) error {
 	apiVersion := tinkerbell.GroupVersion.String()
 	kind := "Hardware"
 	name := hw.Name
@@ -279,7 +292,7 @@ func (r *MachineReconciler) applyHardwareOutOfBand(ctx context.Context, hw *tink
 			},
 		},
 	}
-	if err := r.client.Status().Apply(ctx, applyConfig,
+	if err := c.Status().Apply(ctx, applyConfig,
 		ctrlclient.FieldOwner("machine-controller"),
 		ctrlclient.ForceOwnership,
 	); err != nil {
@@ -294,7 +307,7 @@ func (r *MachineReconciler) applyHardwareOutOfBand(ctx context.Context, hw *tink
 }
 
 // The HardwareApplyConfiguration family of types used above is defined in
-// api/v1alpha1/tinkerbell, shared with tink-server's equivalent writer for
+// api/v1alpha2/tinkerbell, shared with tink-server's equivalent writer for
 // status.attributes.inBand.
 
 // sortDevice sorts every slice field on device by a stable per-component key.
@@ -432,9 +445,9 @@ func attributesFromDevice(device *common.Device, collectionMethod string, t *met
 		if c == nil {
 			continue
 		}
-		cores := convertOrZero[uint32](logger, "cpu.cores", c.Cores)
-		threads := convertOrZero[uint32](logger, "cpu.threads", c.Threads)
-		clockSpeedMHz := convertOrZero[uint32](logger, "cpu.clockSpeedMHz", c.ClockSpeedHz/1_000_000)
+		cores := convertOrZero[int32](logger, "cpu.cores", c.Cores)
+		threads := convertOrZero[int32](logger, "cpu.threads", c.Threads)
+		clockSpeedMHz := convertOrZero[int32](logger, "cpu.clockSpeedMHz", c.ClockSpeedHz/1_000_000)
 		socket := tinkerbell.CPUSocket{
 			Slot:            c.Slot,
 			Vendor:          c.Vendor,
@@ -458,7 +471,7 @@ func attributesFromDevice(device *common.Device, collectionMethod string, t *met
 		if m == nil {
 			continue
 		}
-		speedMHz := convertOrZero[uint32](logger, "memory.speedMHz", m.ClockSpeedHz/1_000_000)
+		speedMHz := convertOrZero[int32](logger, "memory.speedMHz", m.ClockSpeedHz/1_000_000)
 		module := tinkerbell.MemoryModule{
 			Slot:            m.Slot,
 			Vendor:          m.Vendor,
@@ -534,7 +547,7 @@ func attributesFromDevice(device *common.Device, collectionMethod string, t *met
 		if tpm == nil {
 			continue
 		}
-		module := tinkerbell.TPM{
+		module := tinkerbell.AttributeTPM{
 			Vendor:          tpm.Vendor,
 			Model:           tpm.Model,
 			SerialNumber:    tpm.Serial,
@@ -651,11 +664,11 @@ func biosFromCommon(b *common.BIOS) *tinkerbell.BIOS {
 	}
 }
 
-func bmcFromCommon(bmcComp *common.BMC, logger logr.Logger) *tinkerbell.BMC {
+func bmcFromCommon(bmcComp *common.BMC, logger logr.Logger) *tinkerbell.AttributeBMC {
 	if bmcComp == nil {
 		return nil
 	}
-	return &tinkerbell.BMC{
+	return &tinkerbell.AttributeBMC{
 		Vendor:          bmcComp.Vendor,
 		Model:           bmcComp.Model,
 		SerialNumber:    bmcComp.Serial,
@@ -668,11 +681,11 @@ func bmcFromCommon(bmcComp *common.BMC, logger logr.Logger) *tinkerbell.BMC {
 // networkInterfaceFromCommon converts a bmclib NIC (used for both the host's NICs
 // and the BMC's own out-of-band management NIC) into its Tinkerbell API
 // representation.
-func networkInterfaceFromCommon(n *common.NIC, logger logr.Logger) *tinkerbell.NetworkInterface {
+func networkInterfaceFromCommon(n *common.NIC, logger logr.Logger) *tinkerbell.AttributeNetworkInterface {
 	if n == nil {
 		return nil
 	}
-	nic := &tinkerbell.NetworkInterface{
+	nic := &tinkerbell.AttributeNetworkInterface{
 		Vendor:          n.Vendor,
 		Model:           n.Model,
 		SerialNumber:    n.Serial,
@@ -682,8 +695,8 @@ func networkInterfaceFromCommon(n *common.NIC, logger logr.Logger) *tinkerbell.N
 		if p == nil {
 			continue
 		}
-		speedMbps := convertOrZero[uint32](logger, "networkInterface.port.speedMbps", p.SpeedBits/1_000_000)
-		mtu := convertOrZero[uint32](logger, "networkInterface.port.mtu", p.MTUSize)
+		speedMbps := convertOrZero[int32](logger, "networkInterface.port.speedMbps", p.SpeedBits/1_000_000)
+		mtu := convertOrZero[int32](logger, "networkInterface.port.mtu", p.MTUSize)
 		port := tinkerbell.NetworkPort{
 			PortID:     cmp.Or(p.PhysicalID, p.ID),
 			MAC:        strings.ToLower(p.MacAddress),

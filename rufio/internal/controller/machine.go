@@ -21,12 +21,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/avast/retry-go/v4"
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
-	"github.com/bmc-toolbox/bmclib/v2/providers/rpc"
 	"github.com/go-logr/logr"
+	"github.com/tinkerbell/tinkerbell/api/conversion"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
@@ -40,15 +39,7 @@ import (
 
 // MachineReconciler reconciles a Machine object.
 type MachineReconciler struct {
-	client                     client.Client
-	recorder                   events.EventRecorder
-	bmcClient                  ClientFunc
-	powerCheckInterval         time.Duration
-	inventoryRefreshInterval   time.Duration
-	inventoryCollectionEnabled bool
-	// retryTimer, if set, replaces the timer that clearRefreshInventoryAnnotation's retries wait
-	// on, so tests don't sleep.
-	retryTimer retry.Timer
+	bmcPoller
 }
 
 const (
@@ -61,14 +52,7 @@ const (
 // is a fleet-wide kill switch for BMC inventory collection; individual Hardware
 // objects can additionally opt out via disableOutOfBandInventoryAnnotation.
 func NewMachineReconciler(c client.Client, recorder events.EventRecorder, bmcClient ClientFunc, powerCheckInterval, inventoryRefreshInterval time.Duration, inventoryCollectionEnabled bool) *MachineReconciler {
-	return &MachineReconciler{
-		client:                     c,
-		recorder:                   recorder,
-		bmcClient:                  bmcClient,
-		powerCheckInterval:         ternary(powerCheckInterval > 0, powerCheckInterval, machineRequeueInterval),
-		inventoryRefreshInterval:   ternary(inventoryRefreshInterval > 0, inventoryRefreshInterval, defaultInventoryRefreshInterval),
-		inventoryCollectionEnabled: inventoryCollectionEnabled,
-	}
+	return &MachineReconciler{bmcPoller: newBMCPoller(c, recorder, bmcClient, powerCheckInterval, inventoryRefreshInterval, inventoryCollectionEnabled)}
 }
 
 func ternary[T any](condition bool, valueIfTrue, valueIfFalse T) T {
@@ -116,32 +100,18 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bmPatch client.Patch, logger logr.Logger) (ctrl.Result, error) {
-	var username, password string
-	opts := &BMCOptions{
-		ProviderOptions: bm.Spec.Connection.ProviderOptions,
-		InsecureTLS:     bm.Spec.Connection.InsecureTLS,
+	conn, err := conversion.MachineConnectionToV1Alpha2(bm.Spec.Connection, bm.Namespace)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("machine %s/%s connection: %w", bm.Namespace, bm.Name, err)
 	}
-	if bm.Spec.Connection.ProviderOptions != nil && bm.Spec.Connection.ProviderOptions.RPC != nil {
-		opts.ProviderOptions = bm.Spec.Connection.ProviderOptions
-		if bm.Spec.Connection.ProviderOptions.RPC.HMAC != nil && len(bm.Spec.Connection.ProviderOptions.RPC.HMAC.Secrets) > 0 {
-			se, err := retrieveHMACSecrets(ctx, r.client, bm.Spec.Connection.ProviderOptions.RPC.HMAC.Secrets, bm.Namespace)
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("unable to get hmac secrets: %w", err)
-			}
-			opts.rpcSecrets = se
-		}
-	} else {
-		// Fetching username, password from SecretReference
-		// Requeue if error fetching secret
-		var err error
-		username, password, err = resolveAuthSecretRef(ctx, r.client, bm.Spec.Connection.AuthSecretRef, bm.Namespace)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("resolving Machine %s/%s SecretReference: %w", bm.Namespace, bm.Name, err)
-		}
+	// Requeue if error fetching secret
+	creds, err := resolveCredentials(ctx, r.client, bm.Namespace, conn)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("resolving Machine %s/%s SecretReference: %w", bm.Namespace, bm.Name, err)
 	}
 
 	// Initializing BMC Client and Open the connection.
-	bmcClient, err := r.bmcClient(ctx, logger, bm.Spec.Connection.Host, username, password, opts)
+	bmcClient, err := r.bmcClient(ctx, logger, conn, creds)
 	if err != nil {
 		logger.Error(err, "BMC connection failed", "host", bm.Spec.Connection.Host)
 		bm.SetCondition(bmc.Contactable, bmc.ConditionFalse, bmc.WithMachineConditionMessage(err.Error()))
@@ -154,17 +124,7 @@ func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bm
 		return ctrl.Result{RequeueAfter: r.powerCheckInterval}, nil
 	}
 
-	// Close BMC connection after reconciliation
-	defer func() {
-		if err := bmcClient.Close(ctx); err != nil {
-			md := bmcClient.GetMetadata()
-			logger.Error(err, "BMC close connection failed", "host", bm.Spec.Connection.Host, "providersAttempted", md.ProvidersAttempted)
-
-			return
-		}
-		md := bmcClient.GetMetadata()
-		logger.Info("BMC connection closed", "host", bm.Spec.Connection.Host, "successfulCloseConns", md.SuccessfulCloseConns, "providersAttempted", md.ProvidersAttempted, "successfulProvider", md.SuccessfulProvider)
-	}()
+	defer closeBMC(ctx, logger.WithValues("host", bm.Spec.Connection.Host), bmcClient)
 
 	contactable := bmc.ConditionTrue
 	conditionMsg := bmc.WithMachineConditionMessage("")
@@ -197,20 +157,17 @@ func (r *MachineReconciler) doReconcile(ctx context.Context, bm *bmc.Machine, bm
 
 // updatePowerState gets the current power state of the machine.
 func (r *MachineReconciler) updatePowerState(ctx context.Context, bm *bmc.Machine, bmcClient *bmclib.Client) error {
-	rawState, err := bmcClient.GetPowerState(ctx)
-	if err != nil {
-		bm.Status.Power = bmc.Unknown
-		r.recorder.Eventf(bm, nil, corev1.EventTypeWarning, "GetPowerStateFailed", "GetPowerState", "get power state: %v", err)
-		return fmt.Errorf("get power state: %w", err)
-	}
+	state, err := r.power(ctx, bmcClient, bm)
+	bm.Status.Power = state.machineStatus()
 
-	bm.Status.Power = toPowerState(rawState)
-
-	return nil
+	return err
 }
 
 // reconcileInventoryIfDue collects BMC inventory when it's due (see
-// dueForInventoryRefresh) and writes it to the linked Hardware's status.
+// dueForInventoryRefresh) and writes it to the linked Hardware's status: the
+// Hardware whose v1alpha1 bmcRef names the Machine. A linked Hardware that has a
+// BMC connection of its own (not one translated from this Machine) is skipped:
+// the Hardware controller polls that connection and collects its inventory.
 // Failures are logged and evented but never block Machine reconciliation —
 // Hardware and Machine are reconciled independently. A BMC without any
 // inventory-capable provider (e.g. IPMI-only) is not a failure: reconcileInventory
@@ -219,21 +176,22 @@ func (r *MachineReconciler) reconcileInventoryIfDue(ctx context.Context, logger 
 	if !r.inventoryCollectionEnabled {
 		return
 	}
-	hw, err := r.findLinkedHardware(ctx, bm)
+	hw, err := findLinkedHardware(ctx, r.client, bm.Namespace, bm.Name)
 	if err != nil {
 		logger.Error(err, "failed to find linked Hardware for inventory refresh")
 		r.recorder.Eventf(bm, nil, corev1.EventTypeWarning, "HardwareLookupFailed", "FindLinkedHardware", "find linked Hardware: %v", err)
 		return
 	}
-	if hw == nil || hw.Annotations[disableOutOfBandInventoryAnnotation] == trueString || !dueForInventoryRefresh(hw, bm, r.inventoryRefreshInterval) {
+	if hw == nil || hasOwnBMCConnection(hw) || !r.inventoryDue(hw, bm) {
 		return
 	}
-	if err := r.reconcileInventory(ctx, logger, bmcClient, hw); err != nil {
-		logger.Error(err, "BMC inventory collection failed", "host", bm.Spec.Connection.Host)
-		r.recorder.Eventf(bm, nil, corev1.EventTypeWarning, "InventoryUnreachable", "GetInventory", "get BMC inventory: %v", err)
-		return
-	}
-	r.clearRefreshInventoryAnnotation(ctx, logger, bm)
+	r.collectInventory(ctx, logger.WithValues("host", bm.Spec.Connection.Host), bmcClient, hw, bm)
+}
+
+// hasOwnBMCConnection reports whether hw has a BMC connection that Rufio polls
+// through the Hardware itself: one that was not translated from a bmc Machine.
+func hasOwnBMCConnection(hw *v1alpha2.Hardware) bool {
+	return hasBMCConnection(hw) && hw.Annotations[conversion.AnnotationMachine] == ""
 }
 
 // patchStatus patches the specifies patch on the Machine.
@@ -245,44 +203,10 @@ func (r *MachineReconciler) patchStatus(ctx context.Context, bm *bmc.Machine, pa
 	return nil
 }
 
-func retrieveHMACSecrets(ctx context.Context, c client.Client, hmacSecrets bmc.HMACSecrets, namespace string) (rpc.Secrets, error) {
-	sec := rpc.Secrets{}
-	for k, v := range hmacSecrets {
-		for _, s := range v {
-			secret := &corev1.Secret{}
-			key := secretKey(s, namespace)
-
-			if err := c.Get(ctx, key, secret); err != nil {
-				if apierrors.IsNotFound(err) {
-					return nil, fmt.Errorf("secret %s not found: %w", key, err)
-				}
-
-				return nil, fmt.Errorf("failed to retrieve secret %s : %w", s, err)
-			}
-
-			sec[rpc.Algorithm(k)] = append(sec[rpc.Algorithm(k)], string(secret.Data["secret"]))
-		}
-	}
-
-	return sec, nil
-}
-
-// SetupWithManager sets up the controller with the Manager. When inventory
-// collection is disabled fleet-wide, the Hardware field index is skipped
-// entirely, so a disabled Machine controller doesn't pay for a Hardware
-// watch/cache it will never use.
-func (r *MachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, opts ctrlcontroller.Options) error {
-	if r.inventoryCollectionEnabled {
-		if err := mgr.GetFieldIndexer().IndexField(
-			ctx,
-			&tinkerbell.Hardware{},
-			hardwareBMCRefIndexKey,
-			hardwareBMCRefIndexFunc,
-		); err != nil {
-			return err
-		}
-	}
-
+// SetupWithManager sets up the controller with the Manager. The Hardware field
+// index it uses to find a Machine's Hardware is registered by
+// Reconciler.SetupWithManager, as the Hardware controllers need it too.
+func (r *MachineReconciler) SetupWithManager(_ context.Context, mgr ctrl.Manager, opts ctrlcontroller.Options) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		WithOptions(opts).
 		For(&bmc.Machine{}, builder.WithPredicates(machineEventFilter())).

@@ -458,3 +458,29 @@ func eui64Global(mac net.HardwareAddr) net.IP {
 		0xfe, mac[3], mac[4], mac[5],
 	}
 }
+
+func TestHardwareBootFile(t *testing.T) {
+	tests := map[string]struct {
+		netboot *dhcp.Netboot
+		wantURL string
+		wantOK  bool
+	}{
+		"no netboot settings":  {},
+		"no boot file":         {netboot: &dhcp.Netboot{AllowNetboot: true}},
+		"netboot not allowed":  {netboot: &dhcp.Netboot{BootFileURL: "tftp://[2001:db8::1]/boot.efi"}},
+		"boot file of its own": {netboot: &dhcp.Netboot{AllowNetboot: true, BootFileURL: "tftp://[2001:db8::1]/boot.efi", BootFileParams: []string{"a=1"}}, wantURL: "tftp://[2001:db8::1]/boot.efi", wantOK: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			url, params, ok := HardwareBootFile(tt.netboot)
+			if url != tt.wantURL || ok != tt.wantOK {
+				t.Fatalf("got %q, %v, want %q, %v", url, ok, tt.wantURL, tt.wantOK)
+			}
+			reply := &dhcpv6.Message{}
+			ApplyBootFileParams(reply, params)
+			if got := reply.GetOneOption(dhcpv6.OptionBootfileParam); (got != nil) != (len(params) > 0) {
+				t.Errorf("boot file parameters option = %v, want one only for %v", got, params)
+			}
+		})
+	}
+}

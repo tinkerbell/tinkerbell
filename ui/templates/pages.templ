@@ -88,7 +88,51 @@ templ WorkflowRuleSetPage(cfg PageConfig, rulesetData WorkflowRuleSetPageData) {
 	}
 }
 
+// TaskPage is the Tasks listing page.
+templ TaskPage(cfg PageConfig, taskData TaskPageData) {
+	@Layout("Tinkerbell - Tasks", cfg.BaseURL) {
+		<div class="flex h-screen bg-white dark:bg-darkBg">
+			@MobileMenuOverlay()
+			@Sidebar(cfg.Namespaces, cfg.BaseURL)
+			@TaskMainContent(taskData, cfg.BaseURL)
+		</div>
+	}
+}
+
+// PolicyPage is the Policies listing page.
+templ PolicyPage(cfg PageConfig, policyData PolicyPageData) {
+	@Layout("Tinkerbell - Policies", cfg.BaseURL) {
+		<div class="flex h-screen bg-white dark:bg-darkBg">
+			@MobileMenuOverlay()
+			@Sidebar(cfg.Namespaces, cfg.BaseURL)
+			@PolicyMainContent(policyData, cfg.BaseURL)
+		</div>
+	}
+}
+
 // Detail Pages
+
+// TaskDetailPage shows details for a specific Task.
+templ TaskDetailPage(cfg PageConfig, task TaskDetail) {
+	@Layout("Task - "+task.Name, cfg.BaseURL) {
+		<div class="flex h-screen bg-white dark:bg-darkBg">
+			@MobileMenuOverlay()
+			@Sidebar(cfg.Namespaces, cfg.BaseURL)
+			@DetailMainContent("Tasks", task.Name, task.Namespace, cfg.BaseURL+"/tasks", TaskDetailContent(task, cfg.BaseURL))
+		</div>
+	}
+}
+
+// PolicyDetailPage shows details for a specific Policy.
+templ PolicyDetailPage(cfg PageConfig, policy PolicyDetail) {
+	@Layout("Policy - "+policy.Name, cfg.BaseURL) {
+		<div class="flex h-screen bg-white dark:bg-darkBg">
+			@MobileMenuOverlay()
+			@Sidebar(cfg.Namespaces, cfg.BaseURL)
+			@DetailMainContent("Policies", policy.Name, policy.Namespace, cfg.BaseURL+"/policies", PolicyDetailContent(policy, cfg.BaseURL))
+		</div>
+	}
+}
 
 // HardwareDetailPage shows details for a specific hardware resource.
 templ HardwareDetailPage(cfg PageConfig, hw HardwareDetail) {
@@ -426,7 +470,7 @@ templ LoginPage(baseURL string) {
 									</svg>
 								</button>
 							</div>
-							<code id="step2-namespace-code" class="block text-xs bg-gray-100 dark:bg-darkBg text-gray-800 dark:text-gray-200 p-2 rounded-md font-mono whitespace-pre-wrap break-words">kubectl create role tinkerbell-admin --verb=get,list --resource=hardware.tinkerbell.org,templates.tinkerbell.org,workflows.tinkerbell.org,workflowrulesets.tinkerbell.org --resource=jobs.bmc.tinkerbell.org,machines.bmc.tinkerbell.org,tasks.bmc.tinkerbell.org --namespace=tinkerbell && kubectl create rolebinding my-admin-sa-binding --role=tinkerbell-admin --serviceaccount=tinkerbell:my-admin-sa --namespace=tinkerbell</code>
+							<code id="step2-namespace-code" class="block text-xs bg-gray-100 dark:bg-darkBg text-gray-800 dark:text-gray-200 p-2 rounded-md font-mono whitespace-pre-wrap break-words">kubectl create role tinkerbell-admin --verb=get,list --resource=hardware.tinkerbell.org,templates.tinkerbell.org,workflows.tinkerbell.org,tasks.tinkerbell.org,policies.tinkerbell.org,workflowrulesets.tinkerbell.org --resource=jobs.bmc.tinkerbell.org,machines.bmc.tinkerbell.org,tasks.bmc.tinkerbell.org --namespace=tinkerbell && kubectl create rolebinding my-admin-sa-binding --role=tinkerbell-admin --serviceaccount=tinkerbell:my-admin-sa --namespace=tinkerbell</code>
 							<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Note: Creates a custom role with Tinkerbell resource permissions.</p>
 						</div>
 					</div>

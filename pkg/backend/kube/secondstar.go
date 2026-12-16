@@ -4,11 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+
+	"github.com/tinkerbell/tinkerbell/api/conversion"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -18,7 +24,16 @@ const (
 	defaultIPMICipherSuite = "17"
 )
 
-// FilterBMCMachine looks up a machine.bmc.tinkerbell.org object based on the bmcRef in the hardware object matching the given filter.
+// FilterBMCMachine returns the BMC connection of the Hardware matching
+// opts, see BMCConnection, with the credentials read from their Secret (in the
+// Hardware's namespace), and the SSH keys that may log in to its serial console:
+// spec.bmc.serialConsole.authorizedKeys, else the v1alpha1
+// metadata.instance.ssh_keys of Hardware created through v1alpha1.
+//
+// The IPMI port and cipher suite come from the connection's ipmiTool provider
+// options, as they did from the bmc Machine. The connection has no port of its
+// own: the top-level port of a bmc Machine was never read and is not
+// translated, so the IPMI port is the ipmiTool provider's, default 623.
 func (b *Backend) FilterBMCMachine(ctx context.Context, opts data.HardwareFilter) (*data.BMCMachine, error) {
 	tracer := otel.Tracer(tracerName)
 	ctx, span := tracer.Start(ctx, "backend.kube.FilterBMCMachine")
@@ -28,29 +43,27 @@ func (b *Backend) FilterBMCMachine(ctx context.Context, opts data.HardwareFilter
 	if err != nil {
 		return nil, fmt.Errorf("failed to filter hardware: %w", err)
 	}
-	response := &data.BMCMachine{}
-	if hw.Spec.Metadata != nil && hw.Spec.Metadata.Instance != nil {
-		response.SSHPublicKeys = hw.Spec.Metadata.Instance.SSHKeys
-	}
+	response := &data.BMCMachine{SSHPublicKeys: serialConsoleKeys(hw)}
 
-	if hw.Spec.BMCRef == nil || hw.Spec.BMCRef.Name == "" {
-		return nil, fmt.Errorf("hardware does not have a valid BMC reference")
-	}
-	// BMCRef is a local reference: the Machine is in the Hardware's namespace.
-	bmcMachine, err := b.filterMachine(ctx, hw.Namespace, hw.Spec.BMCRef.Name)
+	conn, err := b.BMCConnection(ctx, hw)
 	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 
-	response.Host = bmcMachine.Spec.Connection.Host
-	if bmcMachine.Spec.Connection.ProviderOptions != nil && bmcMachine.Spec.Connection.ProviderOptions.IPMITOOL != nil {
-		response.Port = ternary(bmcMachine.Spec.Connection.ProviderOptions.IPMITOOL.Port == 0, defaultIPMIPort, bmcMachine.Spec.Connection.ProviderOptions.IPMITOOL.Port)
-		response.CipherSuite = ternary(bmcMachine.Spec.Connection.ProviderOptions.IPMITOOL.CipherSuite == "", defaultIPMICipherSuite, bmcMachine.Spec.Connection.ProviderOptions.IPMITOOL.CipherSuite)
+	response.Host = conn.Host
+	if conn.ProviderOptions != nil && conn.ProviderOptions.IPMITool != nil {
+		response.Port = int(ternary(conn.ProviderOptions.IPMITool.Port == 0, defaultIPMIPort, conn.ProviderOptions.IPMITool.Port))
+		response.CipherSuite = ternary(conn.ProviderOptions.IPMITool.CipherSuite == "", defaultIPMICipherSuite, conn.ProviderOptions.IPMITool.CipherSuite)
 	}
 
-	// A Secret reference without a namespace refers to a Secret in the Machine's namespace.
-	secretRef := bmcMachine.Spec.Connection.AuthSecretRef
-	username, password, err := b.ReadAuthSecret(ctx, secretRef.Name, ternary(secretRef.Namespace == "", bmcMachine.Namespace, secretRef.Namespace))
+	if conn.CredentialsSecretRef == nil {
+		err := fmt.Errorf("hardware %s/%s has no BMC credentials: the connection has no credentialsSecretRef", hw.Namespace, hw.Name)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
+	ref := conn.CredentialsSecretRef
+	username, password, err := b.readCredentialsSecret(ctx, ref.Name, hw.Namespace, ref.UsernameKey, ref.PasswordKey)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +73,52 @@ func (b *Backend) FilterBMCMachine(ctx context.Context, opts data.HardwareFilter
 	return response, nil
 }
 
-// filterMachine looks up a single bmc.Machine object by namespace and name.
+// serialConsoleKeys returns the public keys that may log in to the serial
+// console of hw: spec.bmc.serialConsole.authorizedKeys, and the v1alpha1
+// metadata.instance.ssh_keys of Hardware created through v1alpha1 when the
+// serial console has none.
+func serialConsoleKeys(hw *v1alpha2.Hardware) []string {
+	if hw.Spec.BMC != nil && hw.Spec.BMC.SerialConsole != nil && len(hw.Spec.BMC.SerialConsole.AuthorizedKeys) > 0 {
+		return hw.Spec.BMC.SerialConsole.AuthorizedKeys
+	}
+	if old, err := conversion.V1Alpha1View(hw); err == nil && old.Spec.Metadata != nil && old.Spec.Metadata.Instance != nil {
+		return old.Spec.Metadata.Instance.SSHKeys
+	}
+	return nil
+}
+
+// BMCConnection returns the BMC connection of hw: spec.bmc (its host is set),
+// else the connection of the deprecated bmc Machine named by the v1alpha1 bmcRef
+// of Hardware created through v1alpha1 (HardwareBMCRef of the v1alpha1 API package). Like the
+// bmcRef, that Machine is in the Hardware's namespace.
+func (b *Backend) BMCConnection(ctx context.Context, hw *v1alpha2.Hardware) (*bmcv1alpha2.Connection, error) {
+	if hw.Spec.BMC != nil && hw.Spec.BMC.Host != "" {
+		return hw.Spec.BMC.Connection.DeepCopy(), nil
+	}
+
+	ref := v1alpha1.HardwareBMCRef(hw)
+	if ref == nil || ref.Name == "" {
+		return nil, fmt.Errorf("hardware %s/%s has no BMC connection: spec.bmc is not set and it does not reference a bmc Machine", hw.Namespace, hw.Name)
+	}
+	machine, err := b.filterMachine(ctx, hw.Namespace, ref.Name)
+	if meta.IsNoMatchError(err) {
+		return nil, fmt.Errorf("hardware %s/%s has no BMC connection: spec.bmc is not set and bmc Machines are no longer served", hw.Namespace, hw.Name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A Secret reference without a namespace refers to a Secret in the
+	// Machine's namespace. Hardware's own spec.bmc.connection always names one.
+	conn, err := conversion.MachineConnectionToV1Alpha2(machine.Spec.Connection, machine.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("bmc machine %s/%s: %w", machine.Namespace, machine.Name, err)
+	}
+
+	return conn, nil
+}
+
+// filterMachine looks up a single deprecated bmc.Machine object by namespace and
+// name, for Hardware created through v1alpha1 that names one in its bmcRef.
 // Exactly one result is expected; zero returns a not-found error and multiple returns a multiple-found error.
 func (b *Backend) filterMachine(ctx context.Context, namespace, name string) (*bmc.Machine, error) {
 	tracer := otel.Tracer(tracerName)
@@ -94,6 +152,12 @@ func (b *Backend) filterMachine(ctx context.Context, namespace, name string) (*b
 // ReadAuthSecret looks up a Secret by name and namespace using a direct Get.
 // It expects the Secret to contain "username" and "password" keys in its data.
 func (b *Backend) ReadAuthSecret(ctx context.Context, name, namespace string) (string, string, error) {
+	return b.readCredentialsSecret(ctx, name, namespace, "", "")
+}
+
+// readCredentialsSecret is ReadAuthSecret with the keys that hold the username and the
+// password; unset ones are "username" and "password".
+func (b *Backend) readCredentialsSecret(ctx context.Context, name, namespace, usernameKey, passwordKey string) (string, string, error) {
 	tracer := otel.Tracer(tracerName)
 	ctx, span := tracer.Start(ctx, "backend.kube.ReadAuthSecret")
 	defer span.End()
@@ -104,14 +168,15 @@ func (b *Backend) ReadAuthSecret(ctx context.Context, name, namespace string) (s
 		return "", "", fmt.Errorf("failed to get secret %s/%s: %w", namespace, name, err)
 	}
 
-	username, ok := secret.Data["username"]
+	usernameKey, passwordKey = ternary(usernameKey == "", "username", usernameKey), ternary(passwordKey == "", "password", passwordKey)
+	username, ok := secret.Data[usernameKey]
 	if !ok {
-		return "", "", fmt.Errorf("'username' required in Machine secret %s/%s", namespace, name)
+		return "", "", fmt.Errorf("%q required in BMC credentials secret %s/%s", usernameKey, namespace, name)
 	}
 
-	password, ok := secret.Data["password"]
+	password, ok := secret.Data[passwordKey]
 	if !ok {
-		return "", "", fmt.Errorf("'password' required in Machine secret %s/%s", namespace, name)
+		return "", "", fmt.Errorf("%q required in BMC credentials secret %s/%s", passwordKey, namespace, name)
 	}
 
 	return string(username), string(password), nil

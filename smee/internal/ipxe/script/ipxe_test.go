@@ -15,9 +15,11 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/hardware"
 	"github.com/tinkerbell/tinkerbell/smee/internal/metric"
+	"github.com/tinkerbell/tinkerbell/smee/internal/paritytest"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -31,8 +33,10 @@ type testBackend struct {
 	hardware map[string]*tinkerbell.Hardware
 }
 
-func (b testBackend) FilterHardware(_ context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
-	return b.hardware[opts.ByMACAddress], nil
+// FilterHardware serves the v1alpha1 fixture as the API server serves
+// it to a v1alpha2 reader.
+func (b testBackend) FilterHardware(_ context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
+	return paritytest.ToV1Alpha2(b.hardware[opts.ByMACAddress])
 }
 
 func TestCustomScript(t *testing.T) {
@@ -568,7 +572,7 @@ type mockBackend struct {
 	err error
 }
 
-func (m *mockBackend) FilterHardware(_ context.Context, _ data.HardwareFilter) (*tinkerbell.Hardware, error) {
+func (m *mockBackend) filterV1Alpha1(_ context.Context, _ data.HardwareFilter) (*tinkerbell.Hardware, error) {
 	return m.hw, m.err
 }
 
@@ -637,4 +641,14 @@ func TestHandlerFuncNetbootNotAllowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FilterHardware serves the v1alpha1 fixture as the API server serves
+// it to a v1alpha2 reader.
+func (m *mockBackend) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
+	hw, err := m.filterV1Alpha1(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return paritytest.ToV1Alpha2(hw)
 }

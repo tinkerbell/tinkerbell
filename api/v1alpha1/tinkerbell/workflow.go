@@ -43,7 +43,6 @@ const (
 // +kubebuilder:subresource:status
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=workflows,scope=Namespaced,categories=tinkerbell,shortName=wf,singular=workflow
-// +kubebuilder:storageversion
 // +kubebuilder:printcolumn:JSONPath=".spec.templateRef",name=Template,type=string
 // +kubebuilder:printcolumn:JSONPath=".status.state",name=State,type=string
 // +kubebuilder:printcolumn:JSONPath=".status.currentState.taskName",name=Task,type=string,priority=1
@@ -230,6 +229,9 @@ type WorkflowCondition struct {
 }
 
 // Task represents a series of actions to be completed by an Agent.
+//
+// It shares its name with the v1alpha2 Task kind, which has no v1alpha1 version.
+// +kubebuilder:skipversion
 type Task struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`

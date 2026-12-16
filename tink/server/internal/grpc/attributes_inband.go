@@ -1,9 +1,10 @@
 package grpc
 
 import (
+	"math"
 	"strconv"
 
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 )
 
@@ -67,10 +68,10 @@ func cpuFromAgent(cpu *data.CPU) *tinkerbell.CPU {
 	}
 	out := &tinkerbell.CPU{}
 	if cpu.TotalCores != nil {
-		out.TotalCores = *cpu.TotalCores
+		out.TotalCores = int32Of(*cpu.TotalCores)
 	}
 	if cpu.TotalThreads != nil {
-		out.TotalThreads = *cpu.TotalThreads
+		out.TotalThreads = int32Of(*cpu.TotalThreads)
 	}
 	for _, p := range cpu.Processors {
 		if p == nil {
@@ -97,10 +98,10 @@ func cpuSocketFromAgent(p *data.Processor) tinkerbell.CPUSocket {
 		socket.Model = *p.Model
 	}
 	if p.Cores != nil {
-		socket.Cores = *p.Cores
+		socket.Cores = int32Of(*p.Cores)
 	}
 	if p.Threads != nil {
-		socket.Threads = *p.Threads
+		socket.Threads = int32Of(*p.Threads)
 	}
 	return socket
 }
@@ -192,8 +193,8 @@ func gpuDeviceFromAgent(g *data.GPU) tinkerbell.GPUDevice {
 // synthesized port verbatim; the caller's PruneEmpty drops the port when it
 // ends up empty (e.g. a name-only interface, so len(Ports)==0 still marks
 // name-only), while a reported null "00:00:..." MAC is non-empty and preserved.
-func networkInterfaceFromAgent(n *data.Network) tinkerbell.NetworkInterface {
-	iface := tinkerbell.NetworkInterface{}
+func networkInterfaceFromAgent(n *data.Network) tinkerbell.AttributeNetworkInterface {
+	iface := tinkerbell.AttributeNetworkInterface{}
 	if n.Name != nil {
 		iface.Name = *n.Name
 	}
@@ -202,7 +203,7 @@ func networkInterfaceFromAgent(n *data.Network) tinkerbell.NetworkInterface {
 		port.MAC = *n.Mac
 	}
 	if n.SpeedMbps != nil {
-		port.SpeedMbps = *n.SpeedMbps
+		port.SpeedMbps = int32Of(*n.SpeedMbps)
 	}
 	for _, nb := range n.LLDPNeighbors {
 		if nb == nil {
@@ -297,4 +298,13 @@ func productFromAgent(p *data.Product) *tinkerbell.Product {
 		out.SerialNumber = *p.SerialNumber
 	}
 	return out
+}
+
+// int32Of narrows a count an Agent reported. Attributes hold int32; a value that does not fit is not
+// a real count, and is left unset.
+func int32Of(v uint32) int32 {
+	if v > math.MaxInt32 {
+		return 0
+	}
+	return int32(v)
 }

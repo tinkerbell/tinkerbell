@@ -440,6 +440,12 @@ spec:
               value: {{ .Values.deployment.envs.globals.enableUI | quote }}
             - name: TINKERBELL_ENABLE_CRD_MIGRATIONS
               value: {{ include "tinkerbell.enableCRDMigrations" . | quote }}
+            {{- if .Values.webhook.enabled }}
+            - name: TINKERBELL_WEBHOOK_CERT_PATH
+              value: /tmp/k8s-webhook-server/serving-certs
+            - name: TINKERBELL_WEBHOOK_PORT
+              value: {{ .Values.webhook.port | quote }}
+            {{- end }}
             - name: TINKERBELL_TLS_CERT_FILE
               value: {{ .Values.deployment.envs.globals.tlsCertFile | quote }}
             - name: TINKERBELL_TLS_KEY_FILE
@@ -507,6 +513,11 @@ spec:
               protocol: {{ .protocol }}
             {{- end }}
           {{- end }}
+          {{- if .Values.webhook.enabled }}
+            - containerPort: {{ .Values.webhook.port }}
+              name: webhook
+              protocol: TCP
+          {{- end }}
           {{- with .Values.deployment.readinessProbe }}
           readinessProbe:
             {{- toYaml . | nindent 12 }}
@@ -516,9 +527,16 @@ spec:
             capabilities:
               add:
                 - NET_RAW
-          {{- with .Values.deployment.volumeMounts }}
+          {{- if or .Values.webhook.enabled .Values.deployment.volumeMounts }}
           volumeMounts:
+          {{- if .Values.webhook.enabled }}
+          - name: webhook-cert
+            mountPath: /tmp/k8s-webhook-server/serving-certs
+            readOnly: true
+          {{- end }}
+          {{- with .Values.deployment.volumeMounts }}
           {{- toYaml . | nindent 10 }}
+          {{- end }}
           {{- end }}
       hostNetwork: {{ .Values.deployment.hostNetwork }}
       serviceAccountName: {{ .Values.rbac.name }}-service-account
@@ -528,6 +546,11 @@ spec:
         configMap:
           name: host-interface-script
           defaultMode: 0500
+      {{- end }}
+      {{- if .Values.webhook.enabled }}
+      - name: webhook-cert
+        secret:
+          secretName: {{ .Values.name }}-webhook-cert
       {{- end }}
       {{- with  .Values.deployment.volumes }}
       {{- toYaml . | nindent 6 }}

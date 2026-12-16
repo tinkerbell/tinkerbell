@@ -6,7 +6,7 @@ import (
 
 	common "github.com/bmc-toolbox/common"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -33,15 +33,16 @@ func TestMachineReconcileRefreshInventoryKeepsStatus(t *testing.T) {
 	// Status subresources for the kinds the reconcile writes, so status and the annotation go in
 	// separate requests, as they do against an API server.
 	s := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{bmc.AddToScheme, tinkerbell.AddToScheme, corev1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{bmc.AddToScheme, v1alpha2.AddToScheme, corev1.AddToScheme} {
 		if err := add(s); err != nil {
 			t.Fatal(err)
 		}
 	}
 	client := fake.NewClientBuilder().
 		WithScheme(s).
-		WithStatusSubresource(&bmc.Machine{}, &tinkerbell.Hardware{}).
-		WithIndex(&tinkerbell.Hardware{}, controller.HardwareBMCRefIndexKey, controller.HardwareBMCRefIndexFunc).
+		WithStatusSubresource(&bmc.Machine{}, &v1alpha2.Hardware{}).
+		WithIndex(&v1alpha2.Hardware{}, controller.HardwareBMCRefIndexKey, controller.HardwareBMCRefIndexFunc).
+		WithIndex(&v1alpha2.Hardware{}, controller.HardwareMachineIndexKey, controller.HardwareMachineIndexFunc).
 		WithObjects(bm, hw, createSecret()).
 		Build()
 

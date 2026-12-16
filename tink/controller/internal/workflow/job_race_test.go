@@ -5,17 +5,21 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmcv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
+
+// raceHardware is the Hardware newRaceState stores.
+var raceHardware = v1alpha2.SimpleReference{Name: "test-hardware"}
 
 // jobRecorder gives every created Job a unique UID (the fake client doesn't)
 // and records the Job creates and deletes that succeeded.
@@ -88,27 +92,15 @@ func (r *jobRecorder) funcs() interceptor.Funcs {
 // server.
 func newRaceState(t *testing.T, rec *jobRecorder, objs ...client.Object) (*state, client.Client) {
 	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := bmc.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	hw := &v1alpha1.Hardware{
+	hw := v2(t, &v1alpha1.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-hardware", Namespace: "default"},
 		Spec: v1alpha1.HardwareSpec{
 			BMCRef: &v1.TypedLocalObjectReference{Name: "test-bmc", Kind: "machine.bmc.tinkerbell.org"},
 		},
-	}
-	wf := &v1alpha1.Workflow{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-workflow", Namespace: "default", UID: "workflow-uid"},
-		Spec:       v1alpha1.WorkflowSpec{HardwareRef: "test-hardware"},
-		Status: v1alpha1.WorkflowStatus{
-			BootOptions: v1alpha1.BootOptionsStatus{Jobs: map[string]v1alpha1.JobStatus{}},
-		},
-	}
-	raw := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&bmc.Job{}, &v1alpha1.Workflow{}).WithObjects(append(objs, hw, wf)...).Build()
+	})
+	wf := workflowWithJobs(nil)
+	wf.UID = "workflow-uid"
+	raw := fake.NewClientBuilder().WithScheme(runtimescheme).WithStatusSubresource(&bmc.Job{}, &v1alpha2.Workflow{}).WithObjects(append(objs, hw, wf.DeepCopy())...).Build()
 	c := interceptor.NewClient(raw, rec.funcs())
 	return &state{client: c, workflow: wf}, raw
 }
@@ -121,7 +113,7 @@ func leftoverJob() *bmc.Job {
 			Namespace: "default",
 			UID:       "leftover",
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: v1alpha1.GroupVersion.String(),
+				APIVersion: v1alpha2.GroupVersion.String(),
 				Kind:       "Workflow",
 				Name:       "test-workflow",
 				UID:        "earlier-workflow-uid",
@@ -136,17 +128,17 @@ func leftoverJob() *bmc.Job {
 func runUntilTracking(t *testing.T, s *state) {
 	t.Helper()
 	name := jobNameNetboot
-	actions := []bmc.Action{{PowerAction: toPtr(bmc.PowerHardOff)}}
+	ops := operationsOf(t, []bmcv1alpha1.Action{{PowerAction: toPtr(bmcv1alpha1.PowerHardOff)}})
 	for range 10 {
-		j, found := s.workflow.Status.BootOptions.Jobs[name.String()]
-		if found && j.ExistingJobDeleted && j.UID != "" {
+		j := s.job(name)
+		if j.ExistingJobDeleted && j.UID != "" {
 			return
 		}
-		if _, err := s.handleJob(context.Background(), actions, name); err != nil {
+		if _, err := s.handleJob(context.Background(), raceHardware, ops, name); err != nil {
 			t.Fatalf("handleJob: %v", err)
 		}
 	}
-	t.Fatalf("handleJob never reached tracking: status %+v", s.workflow.Status.BootOptions.Jobs[name.String()])
+	t.Fatalf("handleJob never reached tracking: status %+v", s.job(name))
 }
 
 // A Job of the same name that another Workflow created after the clean up
@@ -155,14 +147,14 @@ func runUntilTracking(t *testing.T, s *state) {
 func TestCreateJobDoesNotAdoptOtherWorkflowsJob(t *testing.T) {
 	rec := &jobRecorder{}
 	s, _ := newRaceState(t, rec, leftoverJob())
-	s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()] = v1alpha1.JobStatus{ExistingJobDeleted: true}
+	s.setJob(jobNameNetboot, v1alpha2.JobStatus{ExistingJobDeleted: true})
 
-	actions := []bmc.Action{{PowerAction: toPtr(bmc.PowerHardOff)}}
-	if _, err := s.handleJob(context.Background(), actions, jobNameNetboot); err != nil {
+	ops := operationsOf(t, []bmcv1alpha1.Action{{PowerAction: toPtr(bmcv1alpha1.PowerHardOff)}})
+	if _, err := s.handleJob(context.Background(), raceHardware, ops, jobNameNetboot); err != nil {
 		t.Fatalf("handleJob: %v", err)
 	}
 
-	if got := s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()].UID; got != "" {
+	if got := s.job(jobNameNetboot).UID; got != "" {
 		t.Errorf("adopted Job UID %q, want none", got)
 	}
 	if len(s.workflow.Status.Conditions) != 0 {
@@ -182,7 +174,7 @@ func TestHandleJobDoesNotAdoptDeletedJob(t *testing.T) {
 
 	runUntilTracking(t, s)
 
-	tracked := s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()].UID
+	tracked := s.job(jobNameNetboot).UID
 	live := &bmc.Job{}
 	if err := raw.Get(context.Background(), client.ObjectKey{Name: jobNameNetboot.String(), Namespace: "default"}, live); err != nil {
 		t.Fatalf("tracked Job %q does not exist: %v (events %v)", tracked, err, rec.events)
@@ -204,7 +196,7 @@ func TestCreateJobCacheLagsBehindCreate(t *testing.T) {
 	if fmt.Sprint(rec.events) != fmt.Sprint(want) {
 		t.Errorf("Job events = %v, want %v", rec.events, want)
 	}
-	if got := s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()].UID; got != "job-1" {
+	if got := s.job(jobNameNetboot).UID; got != "job-1" {
 		t.Errorf("tracked Job UID = %q, want %q", got, "job-1")
 	}
 }
@@ -212,21 +204,21 @@ func TestCreateJobCacheLagsBehindCreate(t *testing.T) {
 // Deleting a Job createJob found from another Workflow also deletes its
 // Tasks: there is no garbage collector with the embedded kube-apiserver.
 func TestCreateJobDeletesTasksOfOtherWorkflowsJob(t *testing.T) {
-	task := &bmc.Task{ObjectMeta: metav1.ObjectMeta{
+	task := &bmcv1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name:      jobNameNetboot.String() + "-task-0",
 		Namespace: "default",
 		Labels:    map[string]string{"owner-name": jobNameNetboot.String()},
 	}}
 	rec := &jobRecorder{}
 	s, raw := newRaceState(t, rec, leftoverJob(), task)
-	s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()] = v1alpha1.JobStatus{ExistingJobDeleted: true}
+	s.setJob(jobNameNetboot, v1alpha2.JobStatus{ExistingJobDeleted: true})
 
-	actions := []bmc.Action{{PowerAction: toPtr(bmc.PowerHardOff)}}
-	if _, _, err := s.createJob(context.Background(), actions, jobNameNetboot); err != nil {
+	ops := operationsOf(t, []bmcv1alpha1.Action{{PowerAction: toPtr(bmcv1alpha1.PowerHardOff)}})
+	if _, err := s.createJob(context.Background(), raceHardware, ops, jobNameNetboot); err != nil {
 		t.Fatalf("createJob: %v", err)
 	}
 
-	if err := raw.Get(context.Background(), client.ObjectKeyFromObject(task), &bmc.Task{}); !apierrors.IsNotFound(err) {
+	if err := raw.Get(context.Background(), client.ObjectKeyFromObject(task), &bmcv1alpha1.Task{}); !apierrors.IsNotFound(err) {
 		t.Errorf("leftover Task still exists (err %v)", err)
 	}
 }
@@ -239,17 +231,17 @@ func TestHandleJobWaitsForDeletingJob(t *testing.T) {
 	deleting.DeletionTimestamp = &metav1.Time{Time: metav1.Now().Time}
 	rec := &jobRecorder{}
 	s, _ := newRaceState(t, rec, deleting)
-	s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()] = v1alpha1.JobStatus{ExistingJobDeleted: true}
+	s.setJob(jobNameNetboot, v1alpha2.JobStatus{ExistingJobDeleted: true})
 
-	actions := []bmc.Action{{PowerAction: toPtr(bmc.PowerHardOff)}}
-	r, err := s.handleJob(context.Background(), actions, jobNameNetboot)
+	ops := operationsOf(t, []bmcv1alpha1.Action{{PowerAction: toPtr(bmcv1alpha1.PowerHardOff)}})
+	r, err := s.handleJob(context.Background(), raceHardware, ops, jobNameNetboot)
 	if err != nil {
 		t.Fatalf("handleJob: %v", err)
 	}
 	if !r.Requeue {
 		t.Errorf("result %+v does not requeue", r)
 	}
-	if got := s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()].UID; got != "" {
+	if got := s.job(jobNameNetboot).UID; got != "" {
 		t.Errorf("adopted Job UID %q, want none", got)
 	}
 	if len(s.workflow.Status.Conditions) != 0 {
@@ -257,21 +249,20 @@ func TestHandleJobWaitsForDeletingJob(t *testing.T) {
 	}
 }
 
-// An error reading the Job fails the Workflow: creating the Job anyway would
+// An error reading the Job is returned, and fails the Workflow: creating the Job anyway would
 // hit "already exists" if it is there, which requeues and hides the error.
 func TestHandleJobFailsWhenJobCannotBeRead(t *testing.T) {
 	rec := &jobRecorder{getErr: apierrors.NewForbidden(bmc.GroupVersion.WithResource("jobs").GroupResource(), jobNameNetboot.String(), fmt.Errorf("denied"))}
 	s, _ := newRaceState(t, rec, leftoverJob())
-	s.workflow.Status.BootOptions.Jobs[jobNameNetboot.String()] = v1alpha1.JobStatus{ExistingJobDeleted: true}
+	s.setJob(jobNameNetboot, v1alpha2.JobStatus{ExistingJobDeleted: true})
 
-	actions := []bmc.Action{{PowerAction: toPtr(bmc.PowerHardOff)}}
-	if _, err := s.handleJob(context.Background(), actions, jobNameNetboot); err == nil {
+	ops := operationsOf(t, []bmcv1alpha1.Action{{PowerAction: toPtr(bmcv1alpha1.PowerHardOff)}})
+	if _, err := s.handleJob(context.Background(), raceHardware, ops, jobNameNetboot); err == nil {
 		t.Fatal("handleJob succeeded, want an error")
 	}
 	if len(rec.events) != 0 {
 		t.Errorf("Job events = %v, want none", rec.events)
 	}
-	if !s.workflow.Status.HasCondition(v1alpha1.BootJobSetupFailed, metav1.ConditionTrue) {
-		t.Errorf("conditions = %+v, want %s", s.workflow.Status.Conditions, v1alpha1.BootJobSetupFailed)
-	}
+	// The error is the Workflow's failure: the reconciler fails the task that booted with it
+	// (TestBootFailureFailsTheTask).
 }

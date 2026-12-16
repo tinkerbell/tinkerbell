@@ -74,6 +74,7 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 			QPS:   defaultQPS,   // Default QPS value. A negative value disables client-side ratelimiting.
 			Burst: defaultBurst, // Default burst value.
 		},
+		Webhook: flag.WebhookConfig{Port: defaultWebhookPort},
 	}
 
 	s := &flag.SmeeConfig{
@@ -418,6 +419,15 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 			WithRendering(globals.BackendKubeOptions.Rendering, log))
 		if err != nil {
 			return startupErr(fmt.Errorf("failed to create kube backend: %w", err))
+		}
+		if globals.Webhook.CertPath != "" {
+			webhooks, err := newWebhookManager(b.ClientConfig, log.WithName("webhook"), globals.Webhook)
+			if err != nil {
+				return startupErr(fmt.Errorf("failed to create conversion webhook: %w", err))
+			}
+			g.Go(func() error {
+				return webhooks.Start(ctx)
+			})
 		}
 		backendReady := readyChecks.add("backend")
 		g.Go(func() error {

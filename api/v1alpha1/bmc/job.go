@@ -142,7 +142,6 @@ func FormatTaskName(job Job, n int) string {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:storageversion
 // +kubebuilder:resource:path=jobs,scope=Namespaced,categories=tinkerbell,singular=job,shortName=j
 
 // Job is the Schema for the bmcjobs API.

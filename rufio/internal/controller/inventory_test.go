@@ -12,6 +12,8 @@ import (
 	"github.com/jacobweinstock/registrar"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	tinkerbell "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,7 +34,7 @@ const trueString = "true"
 // status subresources.
 func newInventoryTestClient(objs ...ctrlclient.Object) ctrlclient.Client {
 	s := runtime.NewScheme()
-	if err := tinkerbell.AddToScheme(s); err != nil {
+	if err := v1alpha2.AddToScheme(s); err != nil {
 		panic(err)
 	}
 	if err := bmc.AddToScheme(s); err != nil {
@@ -44,14 +46,18 @@ func newInventoryTestClient(objs ...ctrlclient.Object) ctrlclient.Client {
 
 	return fake.NewClientBuilder().
 		WithScheme(s).
-		WithStatusSubresource(&tinkerbell.Hardware{}).
-		WithIndex(&tinkerbell.Hardware{}, controller.HardwareBMCRefIndexKey, controller.HardwareBMCRefIndexFunc).
+		WithStatusSubresource(&v1alpha2.Hardware{}).
+		WithIndex(&v1alpha2.Hardware{}, controller.HardwareBMCRefIndexKey, controller.HardwareBMCRefIndexFunc).
+		WithIndex(&v1alpha2.Hardware{}, controller.HardwareMachineIndexKey, controller.HardwareMachineIndexFunc).
 		WithObjects(objs...).
 		Build()
 }
 
-func createHardwareForMachine(machineName string) *tinkerbell.Hardware {
-	return &tinkerbell.Hardware{
+// createHardwareForMachine returns a Hardware created through v1alpha1 whose
+// bmcRef names the Machine, as stored: in v1alpha2, with the bmcRef in the
+// conversion annotation.
+func createHardwareForMachine(machineName string) *v1alpha2.Hardware {
+	hw1 := &tinkerbell.Hardware{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: tinkerbell.GroupVersion.String(),
 			Kind:       "Hardware",
@@ -62,10 +68,16 @@ func createHardwareForMachine(machineName string) *tinkerbell.Hardware {
 		},
 		Spec: tinkerbell.HardwareSpec{
 			BMCRef: &corev1.TypedLocalObjectReference{
+				Kind: "Machine",
 				Name: machineName,
 			},
 		},
 	}
+	hw := &v1alpha2.Hardware{}
+	if err := hw1.ConvertTo(hw); err != nil {
+		panic(err)
+	}
+	return hw
 }
 
 // newOpenTestBMCClient opens a bmclib.Client wrapping the given testProvider,
@@ -73,7 +85,7 @@ func createHardwareForMachine(machineName string) *tinkerbell.Hardware {
 // through a full Reconcile() call.
 func newOpenTestBMCClient(t *testing.T, provider *testProvider) *bmclib.Client {
 	t.Helper()
-	cl, err := newTestClient(provider)(context.Background(), logr.Discard(), "0.0.0.0", "user", "pass", &controller.BMCOptions{})
+	cl, err := newTestClient(provider)(context.Background(), logr.Discard(), &bmcv2.Connection{Host: "0.0.0.0"}, controller.Credentials{Username: "user", Password: "pass"})
 	if err != nil {
 		t.Fatalf("failed to open test BMC client: %v", err)
 	}
@@ -98,7 +110,7 @@ func TestReconcileInventoryIfDue_Success(t *testing.T) {
 
 	reconciler.ReconcileInventoryIfDueForTest(context.Background(), logr.Discard(), bmcClient, bm)
 
-	var got tinkerbell.Hardware
+	var got v1alpha2.Hardware
 	if err := client.Get(context.Background(), types.NamespacedName{Namespace: "test-namespace", Name: "test-hw"}, &got); err != nil {
 		t.Fatalf("failed to get Hardware: %v", err)
 	}
@@ -165,7 +177,7 @@ func TestReconcileInventoryIfDue_ProviderError(t *testing.T) {
 	// never propagated. This call must not panic.
 	reconciler.ReconcileInventoryIfDueForTest(context.Background(), logr.Discard(), bmcClient, bm)
 
-	var got tinkerbell.Hardware
+	var got v1alpha2.Hardware
 	if err := client.Get(context.Background(), types.NamespacedName{Namespace: "test-namespace", Name: "test-hw"}, &got); err != nil {
 		t.Fatalf("failed to get Hardware: %v", err)
 	}
@@ -213,7 +225,7 @@ func TestReconcileInventoryIfDue_Unsupported(t *testing.T) {
 	if len(recorder.Events) != 0 {
 		t.Errorf("got event %q, want none for a BMC that does not support inventory", <-recorder.Events)
 	}
-	var got tinkerbell.Hardware
+	var got v1alpha2.Hardware
 	if err := client.Get(context.Background(), types.NamespacedName{Namespace: "test-namespace", Name: "test-hw"}, &got); err != nil {
 		t.Fatalf("failed to get Hardware: %v", err)
 	}

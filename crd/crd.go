@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	"k8s.io/client-go/rest"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 //go:embed bases
@@ -49,30 +51,49 @@ const (
 // AvailableVersions lists all supported CRD API versions.
 var AvailableVersions = []string{"v1alpha1", "v1alpha2"}
 
-// TinkerbellDefaults contains all the v1alpha1 Tinkerbell CRDs.
+// TinkerbellDefaults contains all the Tinkerbell CRDs. Hardware, Workflow and Job serve
+// v1alpha1 and v1alpha2 and store v1alpha2.
 var TinkerbellDefaults = map[string][]byte{
-	"hardware.tinkerbell.org":         mustReadCRD("bases/v1alpha1/tinkerbell.org_hardware.yaml"),
-	"templates.tinkerbell.org":        mustReadCRD("bases/v1alpha1/tinkerbell.org_templates.yaml"),
-	"workflows.tinkerbell.org":        mustReadCRD("bases/v1alpha1/tinkerbell.org_workflows.yaml"),
-	"workflowrulesets.tinkerbell.org": mustReadCRD("bases/v1alpha1/tinkerbell.org_workflowrulesets.yaml"),
-	"jobs.bmc.tinkerbell.org":         mustReadCRD("bases/v1alpha1/bmc.tinkerbell.org_jobs.yaml"),
-	"machines.bmc.tinkerbell.org":     mustReadCRD("bases/v1alpha1/bmc.tinkerbell.org_machines.yaml"),
-	"tasks.bmc.tinkerbell.org":        mustReadCRD("bases/v1alpha1/bmc.tinkerbell.org_tasks.yaml"),
+	"hardware.tinkerbell.org":         mustReadCRD("bases/tinkerbell.org_hardware.yaml"),
+	"tasks.tinkerbell.org":            mustReadCRD("bases/tinkerbell.org_tasks.yaml"),
+	"templates.tinkerbell.org":        mustReadCRD("bases/tinkerbell.org_templates.yaml"),
+	"workflows.tinkerbell.org":        mustReadCRD("bases/tinkerbell.org_workflows.yaml"),
+	"policies.tinkerbell.org":         mustReadCRD("bases/tinkerbell.org_policies.yaml"),
+	"workflowrulesets.tinkerbell.org": mustReadCRD("bases/tinkerbell.org_workflowrulesets.yaml"),
+	"jobs.bmc.tinkerbell.org":         mustReadCRD("bases/bmc.tinkerbell.org_jobs.yaml"),
+	"machines.bmc.tinkerbell.org":     mustReadCRD("bases/bmc.tinkerbell.org_machines.yaml"),
+	"tasks.bmc.tinkerbell.org":        mustReadCRD("bases/bmc.tinkerbell.org_tasks.yaml"),
 }
 
-// TinkerbellV1Alpha2 contains all the v1alpha2 Tinkerbell CRDs.
-var TinkerbellV1Alpha2 = map[string][]byte{
-	"hardware.tinkerbell.org":  mustReadCRD("bases/v1alpha2/tinkerbell.org_hardware.yaml"),
-	"tasks.tinkerbell.org":     mustReadCRD("bases/v1alpha2/tinkerbell.org_tasks.yaml"),
-	"workflows.tinkerbell.org": mustReadCRD("bases/v1alpha2/tinkerbell.org_workflows.yaml"),
-	"policies.tinkerbell.org":  mustReadCRD("bases/v1alpha2/tinkerbell.org_policies.yaml"),
-	"jobs.bmc.tinkerbell.org":  mustReadCRD("bases/v1alpha2/bmc.tinkerbell.org_jobs.yaml"),
-}
+// CRDsByVersion maps API version strings to the CRDs that serve the version, each reduced to
+// that version. They describe the API and are not meant to be installed.
+var CRDsByVersion = byVersion(TinkerbellDefaults)
 
-// CRDsByVersion maps API version strings to their CRD source maps.
-var CRDsByVersion = map[string]map[string][]byte{
-	"v1alpha1": TinkerbellDefaults,
-	"v1alpha2": TinkerbellV1Alpha2,
+// TinkerbellV1Alpha2 contains all the v1alpha2 Tinkerbell CRDs, reduced to v1alpha2.
+var TinkerbellV1Alpha2 = CRDsByVersion["v1alpha2"]
+
+// byVersion splits CRDs into one single-version CRD per version they serve.
+func byVersion(crds map[string][]byte) map[string]map[string][]byte {
+	out := map[string]map[string][]byte{}
+	for name, raw := range crds {
+		var def apiv1.CustomResourceDefinition
+		if err := sigsyaml.Unmarshal(raw, &def); err != nil {
+			panic(fmt.Sprintf("decoding embedded CRD %s: %v", name, err))
+		}
+		for _, v := range def.Spec.Versions {
+			one := def.DeepCopy()
+			one.Spec.Versions = []apiv1.CustomResourceDefinitionVersion{v}
+			b, err := sigsyaml.Marshal(one)
+			if err != nil {
+				panic(fmt.Sprintf("encoding CRD %s version %s: %v", name, v.Name, err))
+			}
+			if out[v.Name] == nil {
+				out[v.Name] = map[string][]byte{}
+			}
+			out[v.Name][name] = b
+		}
+	}
+	return out
 }
 
 // ConfigOption is a function that sets a configuration option.
@@ -137,7 +158,7 @@ func (t Tinkerbell) MigrateAndReady(ctx context.Context) error {
 	return t.Ready(ctx)
 }
 
-// Migrate applies the CRDs to the cluster.
+// Migrate applies the CRDs to the cluster, each with its storage version only.
 func (t Tinkerbell) Migrate(ctx context.Context) error {
 	// TODO: should we check for differences in the CRDs? Should we check for the presence of the CRDs?
 	// This function should eventually grow to handle upgrades.
@@ -147,6 +168,7 @@ func (t Tinkerbell) Migrate(ctx context.Context) error {
 		if _, _, err := decoder.Decode(raw, nil, obj); err != nil {
 			return fmt.Errorf("failed to decode YAML: %w", err)
 		}
+		storageVersionOnly(obj)
 
 		// Try apply, if that fails, try create. Apply only works if the CRD already exists.
 		if errApply := t.apply(ctx, obj); errApply != nil {
@@ -159,6 +181,19 @@ func (t Tinkerbell) Migrate(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// storageVersionOnly removes the versions of a CRD that are not stored. Serving them takes the
+// conversion webhook, which only the CRDs of kustomization.yaml and of the Helm chart point the
+// API server at.
+func storageVersionOnly(obj *unstructured.Unstructured) {
+	versions, _, _ := unstructured.NestedSlice(obj.Object, "spec", "versions")
+	versions = slices.DeleteFunc(versions, func(v any) bool {
+		version, _ := v.(map[string]any)
+		stored, _, _ := unstructured.NestedBool(version, "storage")
+		return !stored
+	})
+	_ = unstructured.SetNestedSlice(obj.Object, versions, "spec", "versions")
 }
 
 // Ready checks if the CRDs exist in the cluster and are established.

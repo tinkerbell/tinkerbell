@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -13,6 +14,9 @@ import (
 	"github.com/go-logr/logr"
 	bmcv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	tinkv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	tinkv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	"github.com/tinkerbell/tinkerbell/ui/templates"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -304,8 +308,14 @@ func NewKubeClientFromRestConfig(config *rest.Config) (*KubeClient, error) {
 	if err := tinkv1alpha1.AddToScheme(scheme); err != nil {
 		return nil, fmt.Errorf("failed to add tinkerbell types to scheme: %w", err)
 	}
+	if err := tinkv1alpha2.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("failed to add tinkerbell v1alpha2 types to scheme: %w", err)
+	}
 	if err := bmcv1alpha1.AddToScheme(scheme); err != nil {
 		return nil, fmt.Errorf("failed to add bmc types to scheme: %w", err)
+	}
+	if err := bmcv1alpha2.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("failed to add bmc v1alpha2 types to scheme: %w", err)
 	}
 
 	c, err := client.New(config, client.Options{Scheme: scheme})
@@ -344,8 +354,8 @@ func (k *KubeClient) ListNamespaces(ctx context.Context) ([]string, error) {
 }
 
 // ListHardware returns all hardware resources, optionally filtered by namespace.
-func (k *KubeClient) ListHardware(ctx context.Context, namespace string) (*tinkv1alpha1.HardwareList, error) {
-	var hwList tinkv1alpha1.HardwareList
+func (k *KubeClient) ListHardware(ctx context.Context, namespace string) (*tinkv1alpha2.HardwareList, error) {
+	var hwList tinkv1alpha2.HardwareList
 	opts := []client.ListOption{}
 	if namespace != "" && namespace != templates.AllNamespace {
 		opts = append(opts, client.InNamespace(namespace))
@@ -358,17 +368,63 @@ func (k *KubeClient) ListHardware(ctx context.Context, namespace string) (*tinkv
 }
 
 // GetHardware returns a specific hardware resource.
-func (k *KubeClient) GetHardware(ctx context.Context, namespace, name string) (*tinkv1alpha1.Hardware, error) {
-	var hw tinkv1alpha1.Hardware
+func (k *KubeClient) GetHardware(ctx context.Context, namespace, name string) (*tinkv1alpha2.Hardware, error) {
+	var hw tinkv1alpha2.Hardware
 	if err := k.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &hw); err != nil {
 		return nil, fmt.Errorf("failed to get hardware: %w", err)
 	}
 	return &hw, nil
 }
 
+// ListTasks returns all task resources, optionally filtered by namespace.
+func (k *KubeClient) ListTasks(ctx context.Context, namespace string) (*tinkv1alpha2.TaskList, error) {
+	var taskList tinkv1alpha2.TaskList
+	opts := []client.ListOption{}
+	if namespace != "" && namespace != templates.AllNamespace {
+		opts = append(opts, client.InNamespace(namespace))
+	}
+
+	if err := k.List(ctx, &taskList, opts...); err != nil {
+		return nil, fmt.Errorf("failed to list tasks: %w", err)
+	}
+	return &taskList, nil
+}
+
+// GetTask returns a specific task resource.
+func (k *KubeClient) GetTask(ctx context.Context, namespace, name string) (*tinkv1alpha2.Task, error) {
+	var task tinkv1alpha2.Task
+	if err := k.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &task); err != nil {
+		return nil, fmt.Errorf("failed to get task: %w", err)
+	}
+	return &task, nil
+}
+
+// ListPolicies returns all policy resources, optionally filtered by namespace.
+func (k *KubeClient) ListPolicies(ctx context.Context, namespace string) (*tinkv1alpha2.PolicyList, error) {
+	var policyList tinkv1alpha2.PolicyList
+	opts := []client.ListOption{}
+	if namespace != "" && namespace != templates.AllNamespace {
+		opts = append(opts, client.InNamespace(namespace))
+	}
+
+	if err := k.List(ctx, &policyList, opts...); err != nil {
+		return nil, fmt.Errorf("failed to list policies: %w", err)
+	}
+	return &policyList, nil
+}
+
+// GetPolicy returns a specific policy resource.
+func (k *KubeClient) GetPolicy(ctx context.Context, namespace, name string) (*tinkv1alpha2.Policy, error) {
+	var policy tinkv1alpha2.Policy
+	if err := k.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
+		return nil, fmt.Errorf("failed to get policy: %w", err)
+	}
+	return &policy, nil
+}
+
 // ListWorkflows returns all workflow resources, optionally filtered by namespace.
-func (k *KubeClient) ListWorkflows(ctx context.Context, namespace string) (*tinkv1alpha1.WorkflowList, error) {
-	var wfList tinkv1alpha1.WorkflowList
+func (k *KubeClient) ListWorkflows(ctx context.Context, namespace string) (*tinkv1alpha2.WorkflowList, error) {
+	var wfList tinkv1alpha2.WorkflowList
 	opts := []client.ListOption{}
 	if namespace != "" && namespace != templates.AllNamespace {
 		opts = append(opts, client.InNamespace(namespace))
@@ -381,23 +437,22 @@ func (k *KubeClient) ListWorkflows(ctx context.Context, namespace string) (*tink
 }
 
 // GetWorkflow returns a specific workflow resource.
-func (k *KubeClient) GetWorkflow(ctx context.Context, namespace, name string) (*tinkv1alpha1.Workflow, error) {
-	var wf tinkv1alpha1.Workflow
+func (k *KubeClient) GetWorkflow(ctx context.Context, namespace, name string) (*tinkv1alpha2.Workflow, error) {
+	var wf tinkv1alpha2.Workflow
 	if err := k.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &wf); err != nil {
 		return nil, fmt.Errorf("failed to get workflow: %w", err)
 	}
 	return &wf, nil
 }
 
-// EnableWorkflow sets spec.disabled to false on a workflow resource and returns the updated object.
-func (k *KubeClient) EnableWorkflow(ctx context.Context, namespace, name string) (*tinkv1alpha1.Workflow, error) {
+// EnableWorkflow removes the disabled annotation from a workflow resource and returns the updated object.
+func (k *KubeClient) EnableWorkflow(ctx context.Context, namespace, name string) (*tinkv1alpha2.Workflow, error) {
 	wf, err := k.GetWorkflow(ctx, namespace, name)
 	if err != nil {
 		return nil, err
 	}
 	patch := client.MergeFrom(wf.DeepCopy())
-	enabled := false
-	wf.Spec.Disabled = &enabled
+	delete(wf.Annotations, constant.DisabledAnnotation)
 	if err := k.Patch(ctx, wf, patch); err != nil {
 		return nil, fmt.Errorf("failed to patch workflow: %w", err)
 	}
@@ -474,8 +529,8 @@ func (k *KubeClient) GetBMCMachine(ctx context.Context, namespace, name string) 
 }
 
 // ListBMCJobs returns all BMC job resources, optionally filtered by namespace.
-func (k *KubeClient) ListBMCJobs(ctx context.Context, namespace string) (*bmcv1alpha1.JobList, error) {
-	var jobList bmcv1alpha1.JobList
+func (k *KubeClient) ListBMCJobs(ctx context.Context, namespace string) (*bmcv1alpha2.JobList, error) {
+	var jobList bmcv1alpha2.JobList
 	opts := []client.ListOption{}
 	if namespace != "" && namespace != templates.AllNamespace {
 		opts = append(opts, client.InNamespace(namespace))
@@ -488,8 +543,8 @@ func (k *KubeClient) ListBMCJobs(ctx context.Context, namespace string) (*bmcv1a
 }
 
 // GetBMCJob returns a specific BMC job resource.
-func (k *KubeClient) GetBMCJob(ctx context.Context, namespace, name string) (*bmcv1alpha1.Job, error) {
-	var job bmcv1alpha1.Job
+func (k *KubeClient) GetBMCJob(ctx context.Context, namespace, name string) (*bmcv1alpha2.Job, error) {
+	var job bmcv1alpha2.Job
 	if err := k.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 		return nil, fmt.Errorf("failed to get BMC job: %w", err)
 	}
@@ -607,36 +662,31 @@ func IsHTMXRequest(c *gin.Context) bool {
 	return c.GetHeader("HX-Request") == htmxRequestTrue
 }
 
-// GetHardwareInterfaces extracts all network interfaces from hardware.
-func GetHardwareInterfaces(hw tinkv1alpha1.Hardware) []templates.HardwareInterface {
+// GetHardwareInterfaces extracts all network interfaces from hardware, in MAC order.
+func GetHardwareInterfaces(hw tinkv1alpha2.Hardware) []templates.HardwareInterface {
 	var interfaces []templates.HardwareInterface
-	for _, iface := range hw.Spec.Interfaces {
-		if iface.DHCP != nil {
-			mac := iface.DHCP.MAC
-			ip := ""
-			if iface.DHCP.IP != nil {
-				ip = iface.DHCP.IP.Address
-			}
-			if mac != "" || ip != "" {
-				interfaces = append(interfaces, templates.HardwareInterface{
-					MAC: mac,
-					IP:  ip,
-				})
-			}
-		}
+	for _, mac := range sortedMACs(hw) {
+		interfaces = append(interfaces, templates.HardwareInterface{
+			MAC: string(mac),
+			IP:  ipv4Address(hw.Spec.NetworkInterfaces[mac]),
+		})
 	}
 	return interfaces
 }
 
-// GetHardwareStatus determines hardware status.
-func GetHardwareStatus(hw tinkv1alpha1.Hardware) string {
-	if hw.Status.State == "provisioning" {
-		return "Provisioning"
+// sortedMACs returns the MACs of the network interfaces of hw, which
+// v1alpha2 keys by MAC and so does not order, in MAC order.
+func sortedMACs(hw tinkv1alpha2.Hardware) []tinkv1alpha2.MAC {
+	return slices.Sorted(maps.Keys(hw.Spec.NetworkInterfaces))
+}
+
+// ipv4Address returns the IPv4 address of a network interface, or an empty
+// string when it has none.
+func ipv4Address(ni tinkv1alpha2.NetworkInterface) string {
+	if ni.IPAM == nil || ni.IPAM.IPv4 == nil {
+		return ""
 	}
-	if hw.Status.State == "failed" {
-		return "Offline"
-	}
-	return "Online"
+	return ni.IPAM.IPv4.Address
 }
 
 // GetKubeNamespaces fetches namespaces from the Kubernetes cluster.
@@ -681,18 +731,18 @@ func GetSelectedNamespace(c *gin.Context, namespaces []string) string {
 }
 
 // GetBMCJobStatus determines the status of a BMC job from its conditions.
-func GetBMCJobStatus(conditions []bmcv1alpha1.JobCondition) string {
+func GetBMCJobStatus(conditions []bmcv1alpha2.Condition) string {
 	status := statusPending
 	for _, condition := range conditions {
-		if condition.Status != bmcv1alpha1.ConditionTrue {
+		if condition.Status != bmcv1alpha2.ConditionStatusTrue {
 			continue
 		}
-		switch condition.Type {
-		case bmcv1alpha1.JobCompleted:
+		switch condition.Type { //nolint:exhaustive // only the Job conditions matter here.
+		case bmcv1alpha2.ConditionTypeCompleted:
 			return statusCompleted
-		case bmcv1alpha1.JobFailed:
+		case bmcv1alpha2.ConditionTypeFailed:
 			return statusFailed
-		case bmcv1alpha1.JobRunning:
+		case bmcv1alpha2.ConditionTypeRunning:
 			status = statusRunning
 		}
 	}

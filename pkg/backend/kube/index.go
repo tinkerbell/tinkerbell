@@ -1,8 +1,12 @@
 package kube
 
 import (
+	"slices"
+	"strings"
+
+	"github.com/tinkerbell/tinkerbell/api/conversion"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -85,16 +89,16 @@ func MACAddrs(obj client.Object) []string {
 	return GetMACs(hw)
 }
 
-// GetMACs retrieves all MACs associated with h.
+// GetMACs retrieves all MACs associated with h, in lower case.
 func GetMACs(h *tinkerbell.Hardware) []string {
-	var macs []string
-	for _, i := range h.Spec.Interfaces {
-		if i.DHCP != nil && i.DHCP.MAC != "" {
-			macs = append(macs, i.DHCP.MAC)
+	macs := []string{}
+	for mac := range h.Spec.NetworkInterfaces {
+		if mac != "" {
+			macs = append(macs, normalizeMAC(string(mac)))
 		}
 	}
 
-	return macs
+	return sortedUnique(macs)
 }
 
 // IPAddrs returns a list of IP addresses for a Hardware object.
@@ -106,15 +110,17 @@ func IPAddrs(obj client.Object) []string {
 	return GetIPs(hw)
 }
 
-// GetIPs retrieves all IP addresses.
+// GetIPs retrieves all IPv4 and IPv6 addresses.
 func GetIPs(h *tinkerbell.Hardware) []string {
-	var ips []string
-	for _, i := range h.Spec.Interfaces {
-		if i.DHCP != nil && i.DHCP.IP != nil && i.DHCP.IP.Address != "" {
-			ips = append(ips, i.DHCP.IP.Address)
+	ips := []string{}
+	for _, ni := range h.Spec.NetworkInterfaces {
+		for _, ip := range conversion.IPConfigs(ni.IPAM) {
+			if ip.Address != "" {
+				ips = append(ips, conversion.NormalizeIP(ip.Address))
+			}
 		}
 	}
-	return ips
+	return sortedUnique(ips)
 }
 
 // HardwareName extracts the name of a Hardware object for field indexing.
@@ -135,16 +141,33 @@ func MachineName(obj client.Object) []string {
 	return []string{m.Name}
 }
 
-// WorkflowAgentID extracts the agent ID from a Workflow's status for field indexing.
+// WorkflowAgentID extracts, for field indexing, the Agent running a Workflow's current Task: the
+// agentID of the first Task in status.tasks that has not finished. The IDs of the Agents the
+// Workflow declares in spec.agents follow, so that a Workflow-scoped Agent that has no Hardware
+// finds its Workflows.
 func WorkflowAgentID(obj client.Object) []string {
 	wf, ok := obj.(*tinkerbell.Workflow)
 	if !ok {
 		return nil
 	}
-	if wf.Status.AgentID == "" {
-		return []string{}
+	agents := []string{}
+	for _, task := range wf.Status.Tasks {
+		if task.State == tinkerbell.WorkflowTaskStateSucceeded || task.State == tinkerbell.WorkflowTaskStateFailed {
+			continue
+		}
+		// Tasks run in order, so the first one that has not finished is the
+		// current one, whether or not it has an Agent yet.
+		if task.AgentID != "" {
+			agents = append(agents, task.AgentID)
+		}
+		break
 	}
-	return []string{wf.Status.AgentID}
+	for _, agent := range wf.Spec.Agents {
+		if agent.ID != "" {
+			agents = append(agents, agent.ID)
+		}
+	}
+	return sortedUnique(agents)
 }
 
 // HardwareAgentID extracts the agent ID from a Hardware's spec for field indexing.
@@ -153,20 +176,31 @@ func HardwareAgentID(obj client.Object) []string {
 	if !ok {
 		return nil
 	}
-	if hw.Spec.AgentID == "" {
+	if hw.Spec.Agent == nil || hw.Spec.Agent.ID == "" {
 		return []string{}
 	}
-	return []string{hw.Spec.AgentID}
+	return []string{hw.Spec.Agent.ID}
 }
 
-// InstanceID extracts the instance ID from a Hardware's metadata for field indexing.
+// InstanceID extracts, for field indexing, a Hardware's spec.instance.lookupID: the v1alpha2 form
+// of the v1alpha1 metadata instance ID.
 func InstanceID(obj client.Object) []string {
 	hw, ok := obj.(*tinkerbell.Hardware)
 	if !ok {
 		return nil
 	}
-	if hw.Spec.Metadata == nil || hw.Spec.Metadata.Instance == nil || hw.Spec.Metadata.Instance.ID == "" {
+	if hw.Spec.Instance == nil || hw.Spec.Instance.LookupID == "" {
 		return []string{}
 	}
-	return []string{hw.Spec.Metadata.Instance.ID}
+	return []string{hw.Spec.Instance.LookupID}
+}
+
+// normalizeMAC returns mac the way v1alpha2 keys network interfaces: in lower case.
+func normalizeMAC(mac string) string { return strings.ToLower(mac) }
+
+// sortedUnique sorts values and drops duplicates, so that index values do not
+// depend on map iteration order.
+func sortedUnique(values []string) []string {
+	slices.Sort(values)
+	return slices.Compact(values)
 }

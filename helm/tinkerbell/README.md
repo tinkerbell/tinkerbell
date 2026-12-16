@@ -7,6 +7,8 @@ This Helm chart deploys Tinkerbell, the bare metal provisioning engine that supp
 - Kubernetes 1.35+ for the default CaptainOS OSIE, which needs the `ImageVolume` feature.
   Older clusters can enable the feature gate or use HookOS instead. See [CaptainOS](#captainos).
 - Helm 3.2.0+
+- [cert-manager](https://cert-manager.io), which issues the certificate of the CRD conversion webhook.
+  See [CRDs and the conversion webhook](#crds-and-the-conversion-webhook).
 
 ## Installation
 
@@ -420,13 +422,26 @@ rbac:
 | --- | --- | --- |
 | Backend namespaces | empty: all namespaces | the release namespace plus `rbac.namespaces` |
 | RBAC | `ClusterRole` and `ClusterRoleBinding`, including CRDs | a `Role` and `RoleBinding` in each backend namespace, without CRDs |
-| CRD migrations (`deployment.envs.globals.enableCRDMigrations`) | on | off: install the CRDs once with `kubectl apply -k crd/` |
+| CRD migrations (`deployment.envs.globals.enableCRDMigrations`) | off while the chart installs the CRDs (`crds.enabled`), on otherwise | off: install the CRDs once with `kubectl apply -k crd/` |
 | Leader-election Leases and their `Role` | the release namespace | the release namespace |
 | Auto-discovered Hardware | the release namespace | the release namespace |
+
+The chart installs the cluster-scoped CRDs with either profile. Set `crds.enabled` to `false` when the release must not create them. See [CRDs and the conversion webhook](#crds-and-the-conversion-webhook).
 
 `rbac.namespaces` must be empty with `ClusterRole`, which already grants every namespace; rendering fails otherwise. The Role and RoleBinding subjects stay the release service account.
 
 When backend namespaces are set, every part of Tinkerbell reads and writes only in them: Smee, Tootles, Tink Server (including auto-discovery and auto-enrollment), the Tink Controller, Rufio, Second Star, UI auto-login, Hardware references and leader election. Each type is watched once per namespace, because Kubernetes authorizes a cluster-wide watch only against cluster-wide permissions; for the same reason, UI auto-login's "All" view lists each backend namespace in turn. Settings that take a single namespace (auto-discovered Hardware and leader-election Leases) use the backend namespace when there is exactly one, and the release namespace otherwise. The exceptions are the explicit values below, and CRD migrations, which are cluster-scoped. UI user login is not affected; it uses the user's own credentials.
+
+### CRDs and the conversion webhook
+
+The Hardware, Workflow and Job CRDs serve `v1alpha1` and `v1alpha2` and store `v1alpha2`. The API server converts between the two with Tinkerbell's conversion webhook. See the [v1alpha2 migration](../../docs/technical/v1alpha2/MIGRATION.md).
+
+- `crds.enabled` (default `true`): the chart installs the CRDs, pointed at the webhook. They are kept when the release is uninstalled, because deleting a CRD deletes its objects.
+- `webhook.enabled` (default `true`): Tinkerbell serves the webhook on `webhook.port`, behind the `<name>-webhook` Service. A cert-manager `Issuer` and `Certificate` provide its certificate, and cert-manager injects the CA into the CRDs.
+
+To install the CRDs yourself, set `crds.enabled` to `false` and run `kubectl apply -k crd/`, after changing the namespace in `crd/patches` to the release namespace. Keep `webhook.enabled`: those CRDs call the same webhook.
+
+With both set to `false`, Tinkerbell installs the CRDs itself when `enableCRDMigrations` is on. It then serves `v1alpha2` only.
 
 Escape hatches:
 

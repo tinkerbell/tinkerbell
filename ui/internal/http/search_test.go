@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	tinkv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 )
 
 func TestSearchResult(t *testing.T) {
@@ -187,8 +186,8 @@ func TestHandleGlobalSearch_FindsHardware(t *testing.T) {
 func TestHandleGlobalSearch_FindsWorkflows(t *testing.T) {
 	kubeClient := newFakeKubeClient(
 		newTestNamespace("default"),
-		newTestWorkflow("deploy-workflow", "my-template", tinkv1alpha1.WorkflowStateRunning),
-		newTestWorkflow("other-wf", "other-template", tinkv1alpha1.WorkflowStateSuccess),
+		newTestWorkflow("deploy-workflow", "my-template", statusRunning),
+		newTestWorkflow("other-wf", "other-template", "Succeeded"),
 	)
 
 	c, w := setupTestContext("/api/search?q=deploy", kubeClient)
@@ -395,7 +394,7 @@ func TestHandleGlobalSearch_MultipleResourceTypes(t *testing.T) {
 	kubeClient := newFakeKubeClient(
 		newTestNamespace("default"),
 		newTestHardware("test-hw", "default", "aa:bb:cc:dd:ee:ff", "192.168.1.10"),
-		newTestWorkflow("test-wf", "template", tinkv1alpha1.WorkflowStateRunning),
+		newTestWorkflow("test-wf", "template", statusRunning),
 		newTestTemplate("test-tpl", &templateData),
 	)
 

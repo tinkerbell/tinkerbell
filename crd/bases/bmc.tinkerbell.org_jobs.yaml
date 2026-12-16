@@ -1,0 +1,990 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: jobs.bmc.tinkerbell.org
+spec:
+  group: bmc.tinkerbell.org
+  names:
+    categories:
+    - tinkerbell
+    kind: Job
+    listKind: JobList
+    plural: jobs
+    shortNames:
+    - j
+    singular: job
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Job is the Schema for the bmcjobs API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: JobSpec defines the desired state of Job.
+            properties:
+              machineRef:
+                description: |-
+                  MachineRef represents the Machine resource to execute the job.
+                  All the tasks in the job are executed for the same Machine.
+                properties:
+                  name:
+                    description: Name of the Machine.
+                    type: string
+                  namespace:
+                    description: Namespace the Machine resides in.
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
+              tasks:
+                description: |-
+                  Tasks represents a list of baseboard management actions to be executed.
+                  The tasks are executed sequentially. Controller waits for one task to complete before executing the next.
+                  If a single task fails, job execution stops and sets condition Failed.
+                  Condition Completed is set only if all the tasks were successful.
+                items:
+                  description: |-
+                    Action represents the action to be performed.
+                    A single task can only perform one type of action.
+                    For example either PowerAction or OneTimeBootDeviceAction.
+                  maxProperties: 1
+                  properties:
+                    bootDevice:
+                      description: BootDevice is the device to set as the first boot
+                        device on the Machine.
+                      properties:
+                        device:
+                          description: |-
+                            Device is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
+                            disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
+                            presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
+                            where it is an optical device.
+                          type: string
+                        efiBoot:
+                          description: EFIBoot indicates whether the boot device should
+                            be set to efiboot mode.
+                          type: boolean
+                        persistent:
+                          description: Persistent indicates whether the boot device
+                            should be set persistently as the first boot device.
+                          type: boolean
+                      type: object
+                    networkBootConfig:
+                      description: |-
+                        NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                        legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
+                        image from. Support for the specific BMC vendor is implemented in bmclib.
+                      minProperties: 1
+                      properties:
+                        httpBootEnabled:
+                          description: |-
+                            HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
+                            IPv6 both.
+                          type: boolean
+                        httpBootTLSMode:
+                          description: |-
+                            HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
+                            boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
+                            with the server authenticated by the client. Some hardware defaults to "OneWay", which
+                            rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
+                          enum:
+                          - None
+                          - OneWay
+                          type: string
+                        httpBootURL:
+                          description: |-
+                            HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
+                            Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
+                            the URL does not enable the capability, and enabling the capability does not require a URL.
+                          format: uri
+                          type: string
+                          x-kubernetes-validations:
+                          - message: httpBootURL must be an http or https URL
+                            rule: self.startsWith('http://') || self.startsWith('https://')
+                        pxeBootEnabled:
+                          description: PXEBootEnabled enables (true) or disables (false)
+                            legacy PXE boot capability.
+                          type: boolean
+                      type: object
+                    oneTimeBootDeviceAction:
+                      description: |-
+                        OneTimeBootDeviceAction represents a baseboard management one time set boot device operation.
+
+                        Deprecated: This field is deprecated and will be removed in a future release. Use bootDevice instead.
+                      properties:
+                        device:
+                          description: |-
+                            Devices represents the boot devices, in order for setting one time boot.
+                            Currently only the first device in the slice is used to set one time boot.
+                          items:
+                            description: BootDevice represents boot device of the
+                              Machine.
+                            type: string
+                          type: array
+                        efiBoot:
+                          description: EFIBoot instructs the machine to use EFI boot.
+                          type: boolean
+                      required:
+                      - device
+                      type: object
+                    powerAction:
+                      description: PowerAction represents a baseboard management power
+                        operation.
+                      enum:
+                      - "on"
+                      - "off"
+                      - soft
+                      - status
+                      - cycle
+                      - reset
+                      type: string
+                    secureBoot:
+                      description: |-
+                        SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
+                        resetting its key databases, or importing a certificate into one.
+                      maxProperties: 1
+                      minProperties: 1
+                      properties:
+                        allowCustomKeys:
+                          description: |-
+                            AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
+                            of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
+                            from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
+                            store change made through the BMC will be accepted. Not every BMC supports it; the Task
+                            fails with the provider's error if the BMC doesn't.
+                          type: boolean
+                        certificateImport:
+                          description: CertificateImport imports a certificate into
+                            a single Secure Boot key database.
+                          properties:
+                            certificatePEMConfigMapRef:
+                              description: |-
+                                CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                isn't secret, but is typically too large and too reused across Workflows to inline
+                                directly into an Action.
+                              properties:
+                                key:
+                                  description: Key within the ConfigMap's data.
+                                  minLength: 1
+                                  type: string
+                                name:
+                                  description: Name of the ConfigMap.
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                            database:
+                              description: Database is the UEFI Secure Boot key database
+                                to import the certificate into.
+                              enum:
+                              - PK
+                              - KEK
+                              - db
+                              - dbx
+                              type: string
+                          required:
+                          - certificatePEMConfigMapRef
+                          - database
+                          type: object
+                        databaseResetKeys:
+                          description: DatabaseResetKeys resets a single Secure Boot
+                            key database.
+                          properties:
+                            database:
+                              description: |-
+                                Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
+                                secureBoot resetKeys operation with DeletePK to clear it.
+                              enum:
+                              - db
+                              - KEK
+                              - dbx
+                              type: string
+                            resetType:
+                              description: |-
+                                ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
+                                database to its platform default, DeleteAllKeys empties it.
+                              enum:
+                              - ResetAllKeysToDefault
+                              - DeleteAllKeys
+                              type: string
+                          required:
+                          - database
+                          - resetType
+                          type: object
+                        enable:
+                          description: Enable enables (true) or disables (false) UEFI
+                            Secure Boot.
+                          type: boolean
+                        resetKeys:
+                          description: |-
+                            ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
+                            DatabaseResetKeys which targets a single database other than PK.
+                          properties:
+                            resetType:
+                              description: |-
+                                ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
+                                database to its platform default, DeleteAllKeys empties every database including PK, and
+                                DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                              enum:
+                              - ResetAllKeysToDefault
+                              - DeleteAllKeys
+                              - DeletePK
+                              type: string
+                          required:
+                          - resetType
+                          type: object
+                      type: object
+                    virtualMediaAction:
+                      description: VirtualMediaAction represents a baseboard management
+                        virtual media insert/eject.
+                      properties:
+                        kind:
+                          description: Kind represents the kind of virtual media.
+                          type: string
+                        mediaURL:
+                          description: mediaURL represents the URL of the image to
+                            be inserted into the virtual media, or empty to eject
+                            media.
+                          type: string
+                      required:
+                      - kind
+                      type: object
+                  type: object
+                minItems: 1
+                type: array
+            required:
+            - machineRef
+            - tasks
+            type: object
+          status:
+            description: JobStatus defines the observed state of Job.
+            properties:
+              completionTime:
+                description: |-
+                  CompletionTime represents time when the job was completed.
+                  The completion time is only set when the job finishes successfully.
+                format: date-time
+                type: string
+              conditions:
+                description: Conditions represents the latest available observations
+                  of an object's current state.
+                items:
+                  properties:
+                    message:
+                      description: Message represents human readable message indicating
+                        details about last transition.
+                      type: string
+                    status:
+                      description: |-
+                        Status is the status of the Job condition.
+                        Can be True or False.
+                      type: string
+                    type:
+                      description: Type of the Job condition.
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+              startTime:
+                description: StartTime represents time when the Job controller started
+                  processing a job.
+                format: date-time
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: Job is the Schema for the bmcjobs API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: JobSpec defines the operations to be executed against a BMC.
+            properties:
+              connection:
+                description: |-
+                  Connection contains connection details that will be used for executing the Job.
+                  Mutually exclusive with HardwareRef.
+                properties:
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef references the Secret that holds the username and password for
+                      authenticating to the BMC.
+                      This is optional as it is not required when using the RPC provider.
+                    properties:
+                      name:
+                        description: Name of the Secret.
+                        minLength: 1
+                        type: string
+                      passwordKey:
+                        description: |-
+                          PasswordKey is the key within the Secret's data that holds the password.
+                          Unset means "password".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      usernameKey:
+                        description: |-
+                          UsernameKey is the key within the Secret's data that holds the username.
+                          Unset means "username".
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                    x-kubernetes-validations:
+                    - message: usernameKey and passwordKey must differ
+                      rule: '(has(self.usernameKey) ? self.usernameKey : ''username'')
+                        != (has(self.passwordKey) ? self.passwordKey : ''password'')'
+                  host:
+                    description: Host is the IP address or hostname of the BMC.
+                    minLength: 1
+                    type: string
+                  providerOptions:
+                    description: |-
+                      ProviderOptions contains provider specific options. Options for a provider configure it only;
+                      ProviderSelection decides whether it is tried.
+                    properties:
+                      homeAssistant:
+                        description: HomeAssistant contains the options to customize
+                          the HomeAssistant provider.
+                        properties:
+                          powerOperationDelaySeconds:
+                            description: PowerOperationDelaySeconds is the number
+                              of seconds to wait after a power operation before proceeding
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          switchEntityID:
+                            description: SwitchEntityID is the entity ID of the Home
+                              Assistant switch entity to control power state
+                            type: string
+                        required:
+                        - switchEntityID
+                        type: object
+                      intelAMT:
+                        description: IntelAMT contains the options to customize the
+                          IntelAMT provider.
+                        properties:
+                          hostScheme:
+                            description: |-
+                              HostScheme determines whether to use http or https for intelAMT calls.
+                              Unset means http.
+                            enum:
+                            - http
+                            - https
+                            type: string
+                          port:
+                            description: Port that intelAMT will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      ipmiTool:
+                        description: IPMITool contains the options to customize the
+                          IPMITool provider.
+                        properties:
+                          cipherSuite:
+                            description: CipherSuite that ipmitool will use for calls.
+                            type: string
+                          port:
+                            description: Port that ipmitool will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      redfish:
+                        description: Redfish contains the options to customize the
+                          Redfish provider.
+                        properties:
+                          etagMatchDisabled:
+                            description: |-
+                              EtagMatchDisabled stops the redfish provider from sending a resource's ETag in an If-Match header
+                              on PATCH and POST requests. Some BMC implementations reject a request whose If-Match doesn't
+                              match the ETag they expect, with 412 Precondition Failed, even when the ETag came from a read just before.
+                              Unset is equivalent to false.
+                            type: boolean
+                          port:
+                            description: Port that redfish will use for calls.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                          systemName:
+                            description: |-
+                              SystemName is the name of the system to use for redfish calls.
+                              With redfish implementations that manage multiple systems via a single endpoint, this allows for specifying the system to manage.
+                            type: string
+                          useBasicAuth:
+                            description: |-
+                              UseBasicAuth for redfish calls. The default is false which means token based auth is used.
+                              Unset is equivalent to false.
+                            type: boolean
+                        type: object
+                      rpc:
+                        description: RPC contains the options to customize the RPC
+                          provider.
+                        properties:
+                          consumerURL:
+                            description: |-
+                              ConsumerURL is the URL where an rpc consumer/listener is running
+                              and to which we will send and receive all notifications. It must be an http or https URL.
+                            type: string
+                            x-kubernetes-validations:
+                            - message: consumerURL must be a valid http or https URL
+                              rule: isURL(self) && url(self).getScheme() in ['http','https']
+                          experimental:
+                            description: Experimental options.
+                            properties:
+                              customRequestPayload:
+                                description: CustomRequestPayload must be in json.
+                                type: string
+                              dotPath:
+                                description: 'DotPath is the path to the json object
+                                  where the bmclib RequestPayload{} struct will be
+                                  embedded. For example: object.data.body'
+                                type: string
+                            type: object
+                          hmac:
+                            description: HMAC is the options used to create a HMAC
+                              signature.
+                            properties:
+                              algorithmPrefixDisabled:
+                                description: |-
+                                  AlgorithmPrefixDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
+                                  Unset is equivalent to false.
+                                type: boolean
+                              secretRefs:
+                                additionalProperties:
+                                  items:
+                                    description: |-
+                                      SecretKeyReference references a specific key within a Secret in the same namespace as the
+                                      object that holds the reference.
+                                    properties:
+                                      key:
+                                        description: Key within the Secret's data.
+                                        minLength: 1
+                                        type: string
+                                      name:
+                                        description: Name of the Secret.
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - name
+                                    type: object
+                                  type: array
+                                description: SecretRefs maps each algorithm to the
+                                  Secret keys whose values are used for signing.
+                                maxProperties: 2
+                                type: object
+                                x-kubernetes-validations:
+                                - message: secretRefs algorithms must be sha256 or
+                                    sha512
+                                  rule: self.all(k, k in ['sha256', 'sha512'])
+                            type: object
+                          logNotificationsDisabled:
+                            description: |-
+                              LogNotificationsDisabled determines whether responses from rpc consumer/listeners will be logged or not.
+                              Unset is equivalent to false.
+                            type: boolean
+                          request:
+                            description: Request is the options used to create the
+                              rpc HTTP request.
+                            properties:
+                              httpContentType:
+                                description: HTTPContentType is the content type to
+                                  use for the rpc request notification.
+                                type: string
+                              httpMethod:
+                                description: |-
+                                  HTTPMethod is the HTTP method to use for the rpc request notification.
+                                  Unset means POST.
+                                enum:
+                                - POST
+                                - PUT
+                                - PATCH
+                                type: string
+                              staticHeaders:
+                                additionalProperties:
+                                  items:
+                                    type: string
+                                  type: array
+                                description: StaticHeaders are predefined headers
+                                  that will be added to every request.
+                                type: object
+                              timestampFormat:
+                                description: TimestampFormat is the time format for
+                                  the timestamp header.
+                                type: string
+                              timestampHeader:
+                                description: 'TimestampHeader is the header name that
+                                  should contain the timestamp. Example: X-BMCLIB-Timestamp'
+                                type: string
+                            type: object
+                          signature:
+                            description: Signature is the options used for adding
+                              an HMAC signature to an HTTP request.
+                            properties:
+                              appendAlgorithmToHeaderDisabled:
+                                description: |-
+                                  AppendAlgorithmToHeaderDisabled decides whether to append the algorithm to the signature header or not.
+                                  Example: X-BMCLIB-Signature becomes X-BMCLIB-Signature-256
+                                  When set to true, a header will be added for each algorithm. Example: X-BMCLIB-Signature-256 and X-BMCLIB-Signature-512
+                                  Unset is equivalent to false.
+                                type: boolean
+                              headerName:
+                                description: 'HeaderName is the header name that should
+                                  contain the signature(s). Example: X-BMCLIB-Signature'
+                                type: string
+                              includedPayloadHeaders:
+                                description: |-
+                                  IncludedPayloadHeaders are headers whose values will be included in the signature payload. Example: X-BMCLIB-My-Custom-Header
+                                  All headers will be deduplicated.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            type: object
+                        required:
+                        - consumerURL
+                        type: object
+                    type: object
+                  providerSelection:
+                    description: |-
+                      ProviderSelection is which bmclib providers are tried, and in what order.
+                      Unset means every provider, in bmclib's default order.
+                    properties:
+                      policy:
+                        description: Policy is how Providers are used.
+                        enum:
+                        - Prefer
+                        - Only
+                        type: string
+                      providers:
+                        description: Providers are the providers to try, in order.
+                        items:
+                          description: ProviderName is the name of a bmclib provider.
+                          enum:
+                          - ASRockRack
+                          - Compal
+                          - Dell
+                          - HomeAssistant
+                          - IntelAMT
+                          - IPMI
+                          - IPMITool
+                          - Lenovo
+                          - OpenBMC
+                          - Redfish
+                          - RPC
+                          - Supermicro
+                          type: string
+                        maxItems: 12
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: providers must not repeat
+                          rule: self.all(p, self.exists_one(q, q == p))
+                    required:
+                    - policy
+                    - providers
+                    type: object
+                  tls:
+                    description: |-
+                      TLS is how the BMC's TLS certificate is verified.
+                      Unset means it is verified against the system's trusted CAs.
+                    properties:
+                      caBundleConfigMapRef:
+                        description: |-
+                          CABundleConfigMapRef references the key of a ConfigMap, in the namespace of the object that
+                          holds the connection, that holds the PEM-encoded CA certificates to verify the BMC's
+                          certificate against, instead of the system's trusted CAs. A CA certificate isn't secret, so
+                          it lives in a ConfigMap rather than a Secret.
+                        properties:
+                          key:
+                            description: Key within the ConfigMap's data.
+                            minLength: 1
+                            type: string
+                          name:
+                            description: Name of the ConfigMap.
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      verificationDisabled:
+                        description: |-
+                          VerificationDisabled, when true, skips verifying the BMC's certificate.
+                          Unset is equivalent to false.
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: caBundleConfigMapRef can't be set when verificationDisabled
+                        is true
+                      rule: '!(has(self.caBundleConfigMapRef) && self.?verificationDisabled.orValue(false))'
+                required:
+                - host
+                type: object
+              hardwareRef:
+                description: |-
+                  HardwareRef represents the Hardware object that holds the connection details to be used for executing the Job.
+                  All the operations in the Job are executed for the same BMC.
+                  Mutually exclusive with Connection.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              operations:
+                description: |-
+                  Operations represents a list of BMC (baseboard management) operations to be executed.
+                  The operations are executed sequentially. Controller waits for one operation to complete before executing the next.
+                  If a single operation fails, job execution stops and sets condition Failed.
+                  Condition Completed is set only if all the operations were successful.
+                items:
+                  description: Operation is a single operation against a BMC. Exactly
+                    one of its operation fields must be set.
+                  properties:
+                    bootDevice:
+                      description: BootDevice sets the machine's first boot device.
+                      properties:
+                        mode:
+                          description: |-
+                            Mode is the firmware interface the device is booted with. Unset means the boot mode of the
+                            Hardware the operation is for, or UEFI when there is no Hardware.
+                          enum:
+                          - UEFI
+                          - BIOS
+                          type: string
+                        name:
+                          description: |-
+                            Name is the device to set as the first boot device. To boot virtual media, use the device the
+                            BMC presents it as, for example USBCDROM on some Supermicro, USB on NVIDIA's OpenBMC (GB200)
+                            and CDROM where it is an optical device.
+                          enum:
+                          - PXE
+                          - Disk
+                          - BIOS
+                          - CDROM
+                          - Safe
+                          - USB
+                          - USBCDROM
+                          - UEFIHTTP
+                          type: string
+                        override:
+                          description: Override is how long the setting lasts. Unset
+                            means Once.
+                          enum:
+                          - Once
+                          - Persistent
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    networkBootConfig:
+                      description: NetworkBootConfig configures the machine's network
+                        boot protocols, PXE and UEFI HTTP Boot.
+                      minProperties: 1
+                      properties:
+                        http:
+                          description: HTTP configures UEFI HTTP Boot. Unset leaves
+                            it as it is.
+                          minProperties: 1
+                          properties:
+                            enabled:
+                              description: Enabled turns UEFI HTTP Boot, IPv4 and
+                                IPv6 both, on (true) or off (false).
+                              type: boolean
+                            tlsMode:
+                              description: |-
+                                TLSMode is the TLS authentication mode UEFI HTTP Boot uses to connect to its boot server.
+                                Some hardware defaults to OneWay, which rejects a URL that isn't HTTPS. Not every BMC
+                                supports it (Dell does); the operation fails with the provider's error if the BMC doesn't.
+                              enum:
+                              - None
+                              - OneWay
+                              type: string
+                            url:
+                              description: URL is where UEFI HTTP Boot fetches its
+                                boot image from. Setting it doesn't turn HTTP Boot
+                                on.
+                              format: uri
+                              type: string
+                              x-kubernetes-validations:
+                              - message: url must be an http or https URL
+                                rule: self.startsWith('http://') || self.startsWith('https://')
+                          type: object
+                        pxe:
+                          description: PXE configures legacy PXE boot. Unset leaves
+                            it as it is.
+                          properties:
+                            enabled:
+                              description: Enabled turns PXE boot on (true) or off
+                                (false).
+                              type: boolean
+                          required:
+                          - enabled
+                          type: object
+                      type: object
+                    power:
+                      description: Power changes the machine's power state.
+                      enum:
+                      - "On"
+                      - "Off"
+                      - GracefulShutdown
+                      - ForceRestart
+                      - PowerCycle
+                      type: string
+                    secureBoot:
+                      description: |-
+                        SecureBoot changes the machine's UEFI Secure Boot: turning it on or off, setting its key
+                        policy, resetting its keys, or importing a certificate.
+                      maxProperties: 1
+                      minProperties: 1
+                      properties:
+                        certificateImport:
+                          description: CertificateImport imports a certificate into
+                            a single Secure Boot key database.
+                          properties:
+                            certificatePEMConfigMapRef:
+                              description: |-
+                                CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                isn't secret, but is typically too large and too reused across Workflows to inline
+                                directly into an Action.
+                              properties:
+                                key:
+                                  description: Key within the ConfigMap's data.
+                                  minLength: 1
+                                  type: string
+                                name:
+                                  description: Name of the ConfigMap.
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                            database:
+                              description: Database is the UEFI Secure Boot key database
+                                to import the certificate into.
+                              enum:
+                              - PK
+                              - KEK
+                              - db
+                              - dbx
+                              type: string
+                          required:
+                          - certificatePEMConfigMapRef
+                          - database
+                          type: object
+                        enabled:
+                          description: Enabled turns UEFI Secure Boot on (true) or
+                            off (false).
+                          type: boolean
+                        policy:
+                          description: |-
+                            Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                            keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                            Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                            every BMC supports it; the operation fails with the provider's error if the BMC doesn't.
+                          enum:
+                          - Standard
+                          - Custom
+                          type: string
+                        resetKeys:
+                          description: ResetKeys resets or deletes Secure Boot keys,
+                            in all key databases or in one.
+                          properties:
+                            database:
+                              description: |-
+                                Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                included. PK is not offered; use DeletePK, without a database, to clear it.
+                              enum:
+                              - KEK
+                              - db
+                              - dbx
+                              type: string
+                            resetType:
+                              description: |-
+                                ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                on every database and DeletePK both put the firmware in Setup Mode.
+                              enum:
+                              - ResetAllKeysToDefault
+                              - DeleteAllKeys
+                              - DeletePK
+                              type: string
+                          required:
+                          - resetType
+                          type: object
+                          x-kubernetes-validations:
+                          - message: DeletePK can't be used with a database; it applies
+                              to PK only
+                            rule: '!has(self.database) || self.resetType != ''DeletePK'''
+                      type: object
+                    timeoutSeconds:
+                      description: |-
+                        TimeoutSeconds is how long the operation may run before it fails.
+                        Unset means the runtime's default.
+                      format: int64
+                      minimum: 1
+                      type: integer
+                    virtualMedia:
+                      description: VirtualMedia sets what the machine's virtual media
+                        holds.
+                      properties:
+                        kind:
+                          description: Kind is the kind of virtual media.
+                          type: string
+                        state:
+                          description: State is whether the virtual media holds an
+                            image.
+                          enum:
+                          - Inserted
+                          - Ejected
+                          type: string
+                        url:
+                          description: URL is the image the virtual media holds when
+                            State is Inserted.
+                          format: uri
+                          type: string
+                      required:
+                      - kind
+                      - state
+                      type: object
+                      x-kubernetes-validations:
+                      - message: url is required when state is Inserted and not allowed
+                          when state is Ejected
+                        rule: 'self.state == ''Inserted'' ? has(self.url) : !has(self.url)'
+                  type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of power, bootDevice, virtualMedia, networkBootConfig,
+                      or secureBoot must be specified
+                    rule: '(has(self.power) ? 1 : 0) + (has(self.bootDevice) ? 1 :
+                      0) + (has(self.virtualMedia) ? 1 : 0) + (has(self.networkBootConfig)
+                      ? 1 : 0) + (has(self.secureBoot) ? 1 : 0) == 1'
+                maxItems: 32
+                minItems: 1
+                type: array
+            required:
+            - operations
+            type: object
+            x-kubernetes-validations:
+            - message: hardwareRef and connection are mutually exclusive
+              rule: '!(has(self.hardwareRef) && has(self.connection))'
+          status:
+            description: JobStatus defines the observed state of Job.
+            properties:
+              completedOperations:
+                description: |-
+                  CompletedOperations is the number of operations in the Job that have
+                  completed successfully. It is used to resume a partially completed Job
+                  after a controller restart or leadership change without re-running
+                  operations that already succeeded.
+                format: int32
+                type: integer
+              completionTime:
+                description: |-
+                  CompletionTime represents time when the job was completed.
+                  The completion time is only set when the job finishes successfully.
+                format: date-time
+                type: string
+              conditions:
+                description: Conditions represents the latest available observations
+                  of an object's current state.
+                items:
+                  properties:
+                    lastUpdateTime:
+                      description: LastUpdateTime of the condition.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message represents human readable message indicating
+                        details about last transition.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        ObservedGeneration is the generation of the BMC that was last observed by the controller.
+                        It is used to determine if the condition is up to date with the latest changes.
+                      format: int64
+                      type: integer
+                    status:
+                      description: |-
+                        Status is the status of the Job condition.
+                        Can be True or False.
+                      type: string
+                    type:
+                      description: Type of the Job condition.
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+              startTime:
+                description: StartTime represents time when the Job controller started
+                  processing a job.
+                format: date-time
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,19 @@
+# This kustomization.yaml is intended to allow using `kubectl apply -k` for CRDs.
+resources:
+  - bases/tinkerbell.org_hardware.yaml
+  - bases/tinkerbell.org_tasks.yaml
+  - bases/tinkerbell.org_templates.yaml
+  - bases/tinkerbell.org_workflows.yaml
+  - bases/tinkerbell.org_policies.yaml
+  - bases/tinkerbell.org_workflowrulesets.yaml
+  - bases/bmc.tinkerbell.org_jobs.yaml
+  - bases/bmc.tinkerbell.org_machines.yaml
+  - bases/bmc.tinkerbell.org_tasks.yaml
+# Hardware, Workflow and Job serve v1alpha1 and v1alpha2. The API server converts between the two
+# with Tinkerbell's conversion webhook. The patches expect the webhook's Service and its
+# cert-manager Certificate to be named tinkerbell-webhook in the tinkerbell namespace, as the Helm
+# chart names them; change the patches when yours differ.
+patches:
+  - path: patches/webhook_in_hardware.yaml
+  - path: patches/webhook_in_workflows.yaml
+  - path: patches/webhook_in_jobs.yaml
