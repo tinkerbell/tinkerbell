@@ -347,3 +347,21 @@ func TestEnsureBindMountSource(t *testing.T) {
 		}
 	})
 }
+
+func TestReservedMessageVolume(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "unused")
+	for _, destination := range []string{messagePath, messagePath + "/", messagePath + "/child", "/other/../tink-agent-message"} {
+		volumes := []spec.Volume{spec.Volume(source + ":" + destination)}
+		if mounts := parseVolumes(logr.Discard(), volumes); len(mounts) != 0 {
+			t.Errorf("reserved destination %q produced mounts %v", destination, mounts)
+		}
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Errorf("skipped volume created its source: %v", err)
+	}
+	neighbor := messagePath + "-other"
+	mounts := parseVolumes(logr.Discard(), []spec.Volume{spec.Volume(source + ":" + neighbor)})
+	if len(mounts) != 1 || mounts[0].Destination != neighbor {
+		t.Errorf("expected mount at %q, got %v", neighbor, mounts)
+	}
+}

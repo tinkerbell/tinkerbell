@@ -31,8 +31,8 @@ type TransportReader interface {
 
 // RuntimeExecutor provides a method to execute an action.
 type RuntimeExecutor interface {
-	// Execute blocks until the action is completed or an error occurs
-	Execute(ctx context.Context, action spec.Action) error
+	// Execute returns the attempt's optional message on success or failure.
+	Execute(ctx context.Context, action spec.Action) (string, error)
 }
 
 // TransportWriter provides a method to write an event.
@@ -99,7 +99,9 @@ func (c *Config) Run(ctx context.Context, log logr.Logger) {
 		action.ExecutionStart = time.Now().UTC()
 		timeoutCtx, timeoutDone := context.WithTimeout(ctx, time.Duration(action.TimeoutSeconds)*time.Second)
 		for i := 1; i <= retries; i++ {
-			if err := c.RuntimeExecutor.Execute(timeoutCtx, action); err != nil {
+			message, err := c.RuntimeExecutor.Execute(timeoutCtx, action)
+			responseEvent.Message = message
+			if err != nil {
 				log.Info("error executing action", "error", err, "maxRetries", retries, "currentTry", i)
 				state = spec.StateFailure
 				if errors.Is(err, context.DeadlineExceeded) {
@@ -123,7 +125,9 @@ func (c *Config) Run(ctx context.Context, log logr.Logger) {
 		action.ExecutionStop = time.Now().UTC()
 		action.ExecutionDuration = humanDuration(action.ExecutionStop.Sub(action.ExecutionStart), 2)
 		responseEvent.Action = action
-		responseEvent.Message = "action completed"
+		if responseEvent.Message == "" {
+			responseEvent.Message = "action completed"
+		}
 		responseEvent.State = state
 
 		if err := c.report(ctx, log, rt, responseEvent); err != nil {
