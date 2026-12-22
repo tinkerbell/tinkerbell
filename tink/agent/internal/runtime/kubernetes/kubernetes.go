@@ -111,10 +111,10 @@ func restConfig(kubeconfig string) (*rest.Config, error) {
 // deterministic Job name) never races its own predecessor's still-terminating Job. If a Job with
 // that name already exists — a leftover from a previous Agent process that crashed or restarted
 // before its own cleanup ran — Execute adopts it via adoptExistingJob instead of failing outright.
-func (c *Config) Execute(ctx context.Context, a spec.Action) error {
+func (c *Config) Execute(ctx context.Context, a spec.Action) (string, error) {
 	job, err := c.jobFor(a)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	jobs := c.Client.BatchV1().Jobs(c.Namespace)
@@ -123,7 +123,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		created, err = c.adoptExistingJob(ctx, jobs, job.Name, a.ID, err)
 	}
 	if err != nil {
-		return fmt.Errorf("kubernetes: creating job: %w", err)
+		return "", fmt.Errorf("kubernetes: creating job: %w", err)
 	}
 
 	defer func() {
@@ -136,12 +136,12 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 
 	pod, err := c.waitForPod(ctx, a.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	c.streamLogs(pod.Name)
 
-	return exitError(pod)
+	return "", exitError(pod)
 }
 
 // adoptExistingJob recovers from a Jobs.Create AlreadyExists conflict by checking whether the

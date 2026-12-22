@@ -189,8 +189,10 @@ func TestWrite(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
+			var reported *proto.ActionStatusRequest
 			mockClient := &mockWorkflowServiceClient{
-				ReportActionStatusFunc: func(_ context.Context, _ *proto.ActionStatusRequest) (*proto.ActionStatusResponse, error) {
+				ReportActionStatusFunc: func(_ context.Context, req *proto.ActionStatusRequest) (*proto.ActionStatusResponse, error) {
+					reported = req
 					return nil, test.expectedError
 				},
 			}
@@ -200,16 +202,16 @@ func TestWrite(t *testing.T) {
 				AgentID:          "worker-123",
 			}
 
-			ctx := context.Background()
-			err := config.Write(ctx, spec.Event{State: spec.StateRunning})
-			if test.expectedError != nil {
-				if !errors.Is(err, test.expectedError) {
-					t.Fatalf("expected error: %v, got: %v", test.expectedError, err)
-				}
-			} else {
-				if err != nil {
-					t.Fatalf("expected no error, got: %v", err)
-				}
+			event := spec.Event{State: spec.StateFailure, Message: "disk is full"}
+			err := config.Write(t.Context(), event)
+			if !errors.Is(err, test.expectedError) {
+				t.Fatalf("expected error: %v, got: %v", test.expectedError, err)
+			}
+			if reported.GetActionState() != proto.ActionStatusRequest_FAILED || reported.GetMessage().GetMessage() != event.Message {
+				t.Errorf("unexpected reported result: %s, %q", reported.GetActionState(), reported.GetMessage().GetMessage())
+			}
+			if err == nil {
+				return
 			}
 			var permanent interface{ Permanent() bool }
 			if got := errors.As(err, &permanent) && permanent.Permanent(); got != test.expectedPermanent {

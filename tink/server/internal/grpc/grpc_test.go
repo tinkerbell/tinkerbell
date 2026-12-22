@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1534,6 +1535,96 @@ func TestReportActionStatusInvalidWorkflowID(t *testing.T) {
 			}
 			if backend.workflowReads != 0 {
 				t.Fatalf("expected no workflow read, got %d", backend.workflowReads)
+			}
+		})
+	}
+}
+
+func TestReportActionResult(t *testing.T) {
+	for _, tc := range []struct {
+		state        proto.ActionStatusRequest_StateType
+		message      string
+		wantWorkflow tinkerbell.WorkflowState
+	}{
+		{proto.ActionStatusRequest_SUCCESS, `{ msg: "image verified"}`, tinkerbell.WorkflowStateRunning},
+		{proto.ActionStatusRequest_FAILED, `{ msg: "disk is full"}`, tinkerbell.WorkflowStateFailed},
+	} {
+		t.Run(tc.state.String(), func(t *testing.T) {
+			wf := failedWorkflowFixture()
+			wf.Status.State = tinkerbell.WorkflowStateRunning
+			task := &wf.Status.Tasks[0]
+			task.Actions = append(task.Actions, tinkerbell.Action{ID: "next-action", State: tinkerbell.WorkflowStatePending})
+			req := actionStatusRequest(tc.state)
+			req.Message.Message = &tc.message
+			backend := &mockBackendReadWriter{workflow: wf}
+			h := Handler{Backend: backend}
+			if _, err := h.ReportActionStatus(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			action := task.Actions[0]
+			current := wf.Status.CurrentState
+			if backend.workflowUpdates != 1 || wf.Status.State != tc.wantWorkflow {
+				t.Fatalf("got %d updates and Workflow state %s, want one update and %s", backend.workflowUpdates, wf.Status.State, tc.wantWorkflow)
+			}
+			if action.Message != tc.message || action.State != tinkerbell.WorkflowState(tc.state.String()) {
+				t.Errorf("unexpected Action result: (%s, %q)", action.State, action.Message)
+			}
+			if current == nil || current.State != action.State || current.TaskID != task.ID || current.ActionID != action.ID {
+				t.Errorf("currentState does not identify reported result: %+v", current)
+			}
+		})
+	}
+}
+
+func TestReportActionMessageBudget(t *testing.T) {
+	const budget = 256 * 1024
+	for _, tc := range []struct {
+		name      string
+		remaining int
+		message   string
+		want      string
+	}{
+		{"UTF-8 replacement fits exactly", 4, "a界", "a界"},
+		{"UTF-8 replacement one byte over", 3, "a界", ""},
+		{"tab counts as one byte", 1, "\t", "\t"},
+		{"full budget", 0, "x", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := failedWorkflowFixture()
+			wf.Status.State = tinkerbell.WorkflowStateRunning
+			// Split the used budget across Tasks.
+			earlier := strings.Repeat("a", budget/2)
+			previous := strings.Repeat("x", budget/2-tc.remaining)
+			task := wf.Status.Tasks[0]
+			task.Actions = append([]tinkerbell.Action{
+				{ID: "previous", State: tinkerbell.WorkflowStateSuccess, Message: previous},
+			}, task.Actions...)
+			wf.Status.Tasks = []tinkerbell.Task{
+				{ID: "earlier", AgentID: "other-agent", Actions: []tinkerbell.Action{
+					{ID: "first", State: tinkerbell.WorkflowStateSuccess, Message: earlier},
+				}},
+				task,
+			}
+
+			backend := &mockBackendReadWriter{workflow: wf}
+			h := Handler{Backend: backend}
+			req := actionStatusRequest(proto.ActionStatusRequest_FAILED)
+			req.Message.Message = &tc.message
+			if _, err := h.ReportActionStatus(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			action := wf.Status.Tasks[1].Actions[1]
+			if action.Message != tc.want {
+				t.Errorf("stored message = %q, want %q", action.Message, tc.want)
+			}
+			if wf.Status.Tasks[0].Actions[0].Message != earlier || wf.Status.Tasks[1].Actions[0].Message != previous {
+				t.Error("previous Action messages changed")
+			}
+			if backend.workflowUpdates != 1 || action.State != tinkerbell.WorkflowStateFailed || wf.Status.State != action.State {
+				t.Errorf("got %d updates, Action state %s, Workflow state %s", backend.workflowUpdates, action.State, wf.Status.State)
+			}
+			if current := wf.Status.CurrentState; current == nil || current.State != action.State || current.ActionID != action.ID {
+				t.Errorf("unexpected currentState: %+v", current)
 			}
 		})
 	}
