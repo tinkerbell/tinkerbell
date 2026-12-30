@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -22,9 +23,9 @@ func (f readerFunc) Read(ctx context.Context) (spec.Action, error) {
 	return f(ctx)
 }
 
-type executorFunc func(context.Context, spec.Action) error
+type executorFunc func(context.Context, spec.Action) (string, error)
 
-func (f executorFunc) Execute(ctx context.Context, action spec.Action) error {
+func (f executorFunc) Execute(ctx context.Context, action spec.Action) (string, error) {
 	return f(ctx, action)
 }
 
@@ -38,8 +39,8 @@ func (m *mock) Read(_ context.Context) (spec.Action, error) {
 	return spec.Action{}, nil
 }
 
-func (m *mock) Execute(_ context.Context, _ spec.Action) error {
-	return nil
+func (m *mock) Execute(_ context.Context, _ spec.Action) (string, error) {
+	return "", nil
 }
 
 func (m *mock) Write(_ context.Context, _ spec.Event) error {
@@ -80,9 +81,9 @@ func TestRunSkipsRuntimeWhenRunningReportIsRejected(t *testing.T) {
 	})
 
 	var executions atomic.Int32
-	executor := executorFunc(func(context.Context, spec.Action) error {
+	executor := executorFunc(func(context.Context, spec.Action) (string, error) {
 		executions.Add(1)
-		return nil
+		return "", nil
 	})
 
 	var writes atomic.Int32
@@ -149,14 +150,14 @@ func TestRunAcknowledgedCompletionReturnsToPolling(t *testing.T) {
 	runtimeStarted := make(chan struct{})
 	releaseRuntime := make(chan struct{})
 	var executions atomic.Int32
-	executor := executorFunc(func(ctx context.Context, _ spec.Action) error {
+	executor := executorFunc(func(ctx context.Context, _ spec.Action) (string, error) {
 		executions.Add(1)
 		close(runtimeStarted)
 		select {
 		case <-releaseRuntime:
-			return nil
+			return "", nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 	})
 
@@ -375,6 +376,61 @@ func TestRuntimeTypeSet(t *testing.T) {
 			}
 			if r != tt.want {
 				t.Errorf("Set(%q): got %q, want %q", tt.in, r, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunReportsFinalAttemptMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		retries     int
+		message     string
+		err         error
+		wantState   spec.State
+		wantMessage string
+	}{
+		{"default success", 0, "", nil, spec.StateSuccess, "action completed"},
+		{"default failure", 0, "", errors.New("exit 1"), spec.StateFailure, "action completed"},
+		{"default timeout", 0, "", context.DeadlineExceeded, spec.StateTimeout, "action completed"},
+		{"success", 2, "image verified", nil, spec.StateSuccess, "image verified"},
+		{"failure", 2, "disk is full", errors.New("exit 1"), spec.StateFailure, "disk is full"},
+		{"empty success", 2, "", nil, spec.StateSuccess, "action completed"},
+		{"empty failure", 2, "", errors.New("exit 1"), spec.StateFailure, "action completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var attempts, reports int
+			cfg := Config{
+				TransportReader: readerFunc(func(context.Context) (spec.Action, error) {
+					return spec.Action{Retries: tc.retries, TimeoutSeconds: 5}, nil
+				}),
+				RuntimeExecutor: executorFunc(func(context.Context, spec.Action) (string, error) {
+					attempts++
+					if tc.retries > 1 && attempts == 1 {
+						return "discarded attempt", errors.New("exit 1")
+					}
+					return tc.message, tc.err
+				}),
+				TransportWriter: writerFunc(func(_ context.Context, e spec.Event) error {
+					reports++
+					if reports == 1 {
+						if e.State != spec.StateRunning || e.Message != "running action" {
+							t.Errorf("unexpected start report: (%q, %s)", e.Message, e.State)
+						}
+						return nil
+					}
+					if e.Message != tc.wantMessage || e.State != tc.wantState {
+						t.Errorf("completion = (%q, %s), want (%q, %s)", e.Message, e.State, tc.wantMessage, tc.wantState)
+					}
+					cancel()
+					return nil
+				}),
+			}
+			cfg.Run(ctx, logr.Discard())
+			if want := max(tc.retries, 1); attempts != want {
+				t.Errorf("got %d attempts, want %d", attempts, want)
 			}
 		})
 	}

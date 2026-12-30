@@ -29,6 +29,9 @@ const (
 
 	// maxAnnotationSize is the maximum allowed size for agent attributes annotations.
 	maxAnnotationSize = 64 * 1024 // 64KB
+
+	// maxActionMessageBytesPerWorkflow limits the total UTF-8 bytes in a Workflow's Action messages.
+	maxActionMessageBytesPerWorkflow = 256 * 1024
 )
 
 var (
@@ -426,7 +429,8 @@ func (h *Handler) ReportActionStatus(ctx context.Context, req *proto.ActionStatu
 	}
 	// 3. Find the Action in the workflow from the request
 	for ti, task := range wf.Status.Tasks {
-		for ai, action := range task.Actions {
+		for ai := range task.Actions {
+			action := &task.Actions[ai]
 			// action IDs match or this is the first action in a task
 			if action.ID == req.GetActionId() && task.AgentID == req.GetAgentId() {
 				if isAgentTerminalWorkflowState(wf.Status.State) {
@@ -438,15 +442,22 @@ func (h *Handler) ReportActionStatus(ctx context.Context, req *proto.ActionStatu
 					}
 				}
 
-				wf.Status.Tasks[ti].Actions[ai].State = tinkerbell.WorkflowState(req.GetActionState().String())
-				wf.Status.Tasks[ti].Actions[ai].ExecutionStart = &metav1.Time{Time: req.GetExecutionStart().AsTime()}
-				wf.Status.Tasks[ti].Actions[ai].ExecutionStop = &metav1.Time{Time: req.GetExecutionStop().AsTime()}
-				wf.Status.Tasks[ti].Actions[ai].ExecutionDuration = req.GetExecutionDuration()
-				wf.Status.Tasks[ti].Actions[ai].Message = req.GetMessage().GetMessage()
+				action.State = tinkerbell.WorkflowState(req.GetActionState().String())
+				action.ExecutionStart = &metav1.Time{Time: req.GetExecutionStart().AsTime()}
+				action.ExecutionStop = &metav1.Time{Time: req.GetExecutionStop().AsTime()}
+				action.ExecutionDuration = req.GetExecutionDuration()
+
+				// Replace the previous message first so retries only count once.
+				action.Message = req.GetMessage().GetMessage()
+				if action.Message != "" && !actionMessagesFitWorkflowBudget(wf.Status.Tasks) {
+					h.Logger.Info("omitting Action message that exceeds the Workflow budget",
+						"workflow", req.GetWorkflowId(), "actionID", action.ID, "budgetBytes", maxActionMessageBytesPerWorkflow)
+					action.Message = ""
+				}
 
 				// 4. Write the updated workflow
 				if req.GetActionState() != proto.ActionStatusRequest_SUCCESS {
-					wf.Status.State = wf.Status.Tasks[ti].Actions[ai].State
+					wf.Status.State = action.State
 				}
 				if len(wf.Status.Tasks) == ti+1 && len(task.Actions) == ai+1 && req.GetActionState() == proto.ActionStatusRequest_SUCCESS {
 					// This is the last action in the last task
@@ -458,7 +469,7 @@ func (h *Handler) ReportActionStatus(ctx context.Context, req *proto.ActionStatu
 					AgentID:    req.GetAgentId(),
 					TaskID:     req.GetTaskId(),
 					ActionID:   req.GetActionId(),
-					State:      wf.Status.Tasks[ti].Actions[ai].State,
+					State:      action.State,
 					ActionName: req.GetActionName(),
 					TaskName:   wf.Status.Tasks[ti].Name,
 				}
@@ -475,6 +486,20 @@ func (h *Handler) ReportActionStatus(ctx context.Context, req *proto.ActionStatu
 	}
 
 	return nil, status.Error(codes.NotFound, "action not found")
+}
+
+// actionMessagesFitWorkflowBudget reports whether all Action messages fit within the Workflow budget.
+func actionMessagesFitWorkflowBudget(tasks []tinkerbell.Task) bool {
+	remaining := maxActionMessageBytesPerWorkflow
+	for _, task := range tasks {
+		for i := range task.Actions {
+			remaining -= len(task.Actions[i].Message)
+			if remaining < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // resolveAndAnnotateHardware resolves the Hardware object for a Workflow and persists agent attributes

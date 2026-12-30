@@ -217,7 +217,7 @@ func TestExecute(t *testing.T) {
 			client := fake.NewSimpleClientset(tt.pod)
 			c := &Config{Log: logr.Discard(), Client: client, Namespace: "tinkerbell"}
 
-			err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: "n", Image: "img"})
+			_, err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: "n", Image: "img"})
 			if tt.wantErr && err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -244,7 +244,7 @@ func TestExecute_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := c.Execute(ctx, spec.Action{ID: "action-4", Name: "n", Image: "img"})
+	_, err := c.Execute(ctx, spec.Action{ID: "action-4", Name: "n", Image: "img"})
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}
@@ -278,7 +278,7 @@ func TestExecute_AdoptsLeftoverJobFromSameAction(t *testing.T) {
 	client := fake.NewSimpleClientset(leftoverJob, terminatedPod)
 	c := &Config{Log: logr.Discard(), Client: client, Namespace: "tinkerbell"}
 
-	if err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: name, Image: "img"}); err != nil {
+	if _, err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: name, Image: "img"}); err != nil {
 		t.Fatalf("expected Execute to adopt the leftover job and succeed, got: %v", err)
 	}
 
@@ -308,7 +308,7 @@ func TestExecute_DoesNotAdoptDifferentActionsJob(t *testing.T) {
 	client := fake.NewSimpleClientset(othersJob)
 	c := &Config{Log: logr.Discard(), Client: client, Namespace: "tinkerbell"}
 
-	if err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: name, Image: "img"}); err == nil {
+	if _, err := c.Execute(context.Background(), spec.Action{ID: actionID, Name: name, Image: "img"}); err == nil {
 		t.Fatalf("expected Execute to fail rather than adopt a job belonging to a different action")
 	}
 

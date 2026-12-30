@@ -23,7 +23,7 @@ type Config struct {
 	RegistryAuth *registry.AuthConfig
 }
 
-func (c *Config) Execute(ctx context.Context, a spec.Action) error {
+func (c *Config) Execute(ctx context.Context, a spec.Action) (string, error) {
 	pullImage := func() error {
 		pullOpts := client.ImagePullOptions{}
 
@@ -61,7 +61,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 
 	err := retry.Do(pullImage, retry.Attempts(5), retry.DelayType(retry.BackOffDelay))
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// TODO: Support all the other things on the action such as volumes.
@@ -104,7 +104,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		Name:       containerName,
 	})
 	if err != nil {
-		return fmt.Errorf("error creating container: %w", err)
+		return "", fmt.Errorf("error creating container: %w", err)
 	}
 
 	// Always try to remove the container on exit.
@@ -129,7 +129,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	waitResult := c.Client.ContainerWait(ctx, create.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 
 	if _, err := c.Client.ContainerStart(ctx, create.ID, client.ContainerStartOptions{}); err != nil {
-		return fmt.Errorf("error starting container: %w", err)
+		return "", fmt.Errorf("error starting container: %w", err)
 	}
 
 	// Attach to the container's stdout and stderr streams and log them
@@ -140,7 +140,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		Logs:   true,
 	})
 	if err != nil {
-		return fmt.Errorf("error attaching to container: %w", err)
+		return "", fmt.Errorf("error attaching to container: %w", err)
 	}
 	defer attachResp.Close()
 
@@ -164,12 +164,12 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	select {
 	case result := <-waitResult.Result:
 		if result.StatusCode == 0 {
-			return nil
+			return "", nil
 		}
-		return fmt.Errorf("got non 0 exit status, see the logs for more information")
+		return "", fmt.Errorf("got non 0 exit status, see the logs for more information")
 
 	case err := <-waitResult.Error:
-		return fmt.Errorf("error while waiting for container: %w", err)
+		return "", fmt.Errorf("error while waiting for container: %w", err)
 
 	case <-ctx.Done():
 		// We can't use the context passed to Run() as its been cancelled.
@@ -179,7 +179,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		if err != nil {
 			c.Log.Info("Failed to gracefully stop container", "error", err)
 		}
-		return fmt.Errorf("context error: %w", ctx.Err())
+		return "", fmt.Errorf("context error: %w", ctx.Err())
 	}
 }
 

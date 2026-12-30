@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/containerd/containerd/v2/pkg/oci"
 	"github.com/go-logr/logr"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/tinkerbell/tinkerbell/tink/agent/internal/spec"
@@ -36,6 +37,19 @@ import (
 const (
 	rwOption = "rw"
 )
+
+// actionMounts configures Workflow volumes and the optional Agent-owned result file.
+func actionMounts(log logr.Logger, volumes []spec.Volume, messageFile *os.File) []oci.SpecOpts {
+	var opts []oci.SpecOpts
+	if mounts := parseVolumes(log, volumes); len(mounts) > 0 {
+		opts = append(opts, oci.WithMounts(mounts))
+		log.V(1).Info("volume mounts configured", "count", len(mounts))
+	}
+	if messageFile != nil {
+		opts = append(opts, withBindMount(messageFile.Name(), messagePath))
+	}
+	return opts
+}
 
 // parseVolumes converts action volumes to OCI runtime spec mounts.
 // Volume format: {SRC-HOST-DIR}:{TGT-CONTAINER-DIR}[:OPTIONS]
@@ -78,6 +92,12 @@ func parseVolume(log logr.Logger, volume string) *specs.Mount {
 	// Destination (container path) must be non-empty and absolute.
 	if destination == "" || !filepath.IsAbs(destination) {
 		log.V(1).Info("invalid volume destination, must be non-empty and absolute, skipping", "volume", volume)
+		return nil
+	}
+
+	clean := filepath.Clean(destination)
+	if clean == messagePath || strings.HasPrefix(clean, messagePath+"/") {
+		log.Info("skipping volume targeting reserved action message path", "destination", destination)
 		return nil
 	}
 

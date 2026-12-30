@@ -235,7 +235,7 @@ func NewConfig(log logr.Logger, opts ...Opt) (*Config, error) {
 	return c, nil
 }
 
-func (c *Config) Execute(ctx context.Context, a spec.Action) error {
+func (c *Config) Execute(ctx context.Context, a spec.Action) (string, error) {
 	ctx = namespaces.WithNamespace(ctx, c.Namespace)
 	// Pull the image
 	imageName, err := qualifiedImage(a.Image)
@@ -258,7 +258,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		}
 		err := retry.Do(pullImage, retry.Attempts(5), retry.Delay(2*time.Second), retry.MaxDelay(10*time.Second), retry.DelayType(retry.BackOffDelay))
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 
@@ -276,7 +276,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	// separate network namespace) and replaced with public DNS fallbacks.
 	df, err := prepareDNSFiles(useHostNetwork)
 	if err != nil {
-		return fmt.Errorf("failed to build DNS files: %w", err)
+		return "", fmt.Errorf("failed to build DNS files: %w", err)
 	}
 	defer func() {
 		if err := df.cleanup(); err != nil {
@@ -290,21 +290,30 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	// for `nerdctl logs <id>` to work.
 	dataStore, err := dataStoreDir(c.DataRoot, c.SocketPath)
 	if err != nil {
-		return fmt.Errorf("failed to compute data store: %w", err)
+		return "", fmt.Errorf("failed to compute data store: %w", err)
 	}
 
-	// create a container
-	tainer, hostname, err := c.createContainer(ctx, image, a, useHostNetwork, df, dataStore)
+	messageFile, cleanupMessage, err := newMessageFile()
 	if err != nil {
-		return fmt.Errorf("error creating container: %w", err)
+		c.Log.Error(err, "running action without message file")
+	} else {
+		defer func() {
+			if err := cleanupMessage(); err != nil {
+				c.Log.Info("failed to clean up action message file", "error", err)
+			}
+		}()
+	}
+
+	tainer, hostname, err := c.createContainer(ctx, image, a, useHostNetwork, df, dataStore, messageFile)
+	if err != nil {
+		return "", fmt.Errorf("error creating container: %w", err)
 	}
 	// success is flipped to true at the single happy-path return below.
 	// The deferred cleanups below key off it: on failure we retain the
 	// container (and its rootfs snapshot + on-disk log directory) so an
 	// operator can run `nerdctl --namespace tinkerbell ps -a / inspect /
-	// logs <id>` and then `nerdctl rm <id>` to reclaim everything. CNI and
-	// DNS scratch state are always cleaned up because they leak host
-	// resources rather than debug value.
+	// logs <id>` and then `nerdctl rm <id>` to reclaim everything. We always
+	// clean up CNI, DNS files, and the action message file.
 	success := false
 	defer func() {
 		if !success {
@@ -331,7 +340,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	// Write log-config.json so `nerdctl logs` selects the json-file driver.
 	logDir := containerLogDir(dataStore, c.Namespace, containerID)
 	if err := writeLogConfig(logDir, c.SocketPath); err != nil {
-		return fmt.Errorf("failed to write log-config.json: %w", err)
+		return "", fmt.Errorf("failed to write log-config.json: %w", err)
 	}
 
 	// Open the json-file log writer pair and tee container stdout/stderr
@@ -339,7 +348,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	// stdout/stderr (which are forwarded via syslog to tink-server).
 	logPair, err := newJSONLogPair(containerLogFile(dataStore, c.Namespace, containerID))
 	if err != nil {
-		return fmt.Errorf("failed to open container log file: %w", err)
+		return "", fmt.Errorf("failed to open container log file: %w", err)
 	}
 	// Closed below, after task.Delete, so io copy goroutines drain first.
 
@@ -365,7 +374,7 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	)))
 	if err != nil {
 		_ = logPair.Close()
-		return fmt.Errorf("error creating task: %w", err)
+		return "", fmt.Errorf("error creating task: %w", err)
 	}
 	defer func() {
 		dctx, cancel := context.WithTimeout(namespaces.WithNamespace(context.Background(), c.Namespace), 10*time.Second)
@@ -411,22 +420,29 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 	var statusC <-chan containerd.ExitStatus
 	statusC, err = task.Wait(ctx)
 	if err != nil {
-		return fmt.Errorf("error waiting on task: %w", err)
+		return "", fmt.Errorf("error waiting on task: %w", err)
 	}
 
 	// start the task
 	if err := task.Start(ctx); err != nil {
 		_, _ = task.Delete(ctx)
-		return fmt.Errorf("error starting task: %w", err)
+		return "", fmt.Errorf("error starting task: %w", err)
 	}
 
 	select {
 	case exitStatus := <-statusC:
+		var message string
+		if messageFile != nil && exitStatus.Error() == nil {
+			message, err = lastMessage(messageFile)
+			if err != nil {
+				c.Log.Error(err, "reading action message")
+			}
+		}
 		if exitStatus.ExitCode() != 0 {
-			return fmt.Errorf("task exited with non-zero code: %d, error: %w", exitStatus.ExitCode(), exitStatus.Error())
+			return message, fmt.Errorf("task exited with non-zero code: %d, error: %w", exitStatus.ExitCode(), exitStatus.Error())
 		}
 		success = true
-		return nil
+		return message, nil
 	case <-ctx.Done():
 		// Context was cancelled; kill the task and wait for it to exit.
 		kctx, cancel := context.WithTimeout(namespaces.WithNamespace(context.Background(), c.Namespace), 10*time.Second)
@@ -436,11 +452,11 @@ func (c *Config) Execute(ctx context.Context, a spec.Action) error {
 		cancel()
 		// Drain the exit status channel so deferred cleanup can proceed.
 		<-statusC
-		return fmt.Errorf("context cancelled while waiting for task: %w", ctx.Err())
+		return "", fmt.Errorf("context cancelled while waiting for task: %w", ctx.Err())
 	}
 }
 
-func (c *Config) createContainer(ctx context.Context, image containerd.Image, action spec.Action, useHostNetwork bool, df *dnsFiles, dataStore string) (containerd.Container, string, error) {
+func (c *Config) createContainer(ctx context.Context, image containerd.Image, action spec.Action, useHostNetwork bool, df *dnsFiles, dataStore string, messageFile *os.File) (containerd.Container, string, error) {
 	newOpts := []containerd.NewContainerOpts{}
 	specOpts := []oci.SpecOpts{
 		oci.WithImageConfig(image), // Loads ENTRYPOINT and CMD from image
@@ -467,14 +483,7 @@ func (c *Config) createContainer(ctx context.Context, image containerd.Image, ac
 		specOpts = append(specOpts, oci.WithImageConfigArgs(image, action.Args))
 	}
 
-	// Add volume mounts
-	if len(action.Volumes) > 0 {
-		mounts := parseVolumes(c.Log, action.Volumes)
-		if len(mounts) > 0 {
-			specOpts = append(specOpts, oci.WithMounts(mounts))
-			c.Log.V(1).Info("volume mounts configured", "count", len(mounts))
-		}
-	}
+	specOpts = append(specOpts, actionMounts(c.Log, action.Volumes, messageFile)...)
 
 	if action.Namespaces.PID == "host" {
 		specOpts = append(specOpts, oci.WithHostNamespace(specs.PIDNamespace))
