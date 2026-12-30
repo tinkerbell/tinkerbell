@@ -11,14 +11,14 @@ import (
 	"net"
 	"net/url"
 
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
 )
 
 // BackendReader is the interface for getting data from a backend.
 type BackendReader interface {
-	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error)
+	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error)
 }
 
 type Info struct {
@@ -37,7 +37,16 @@ type Info struct {
 }
 
 // OSIE or OS Installation Environment is the data about where the OSIE parts are located.
+//
+// The kernel and initrd are located by KernelURL and InitrdURL, the Hardware's
+// spec.osie, or, for Hardware created through v1alpha1, by BaseURL, Kernel
+// and Initrd as v1alpha1 held them. Only one of the two forms is set.
 type OSIE struct {
+	// KernelURL is the URL of the kernel: absolute, or a reference relative to
+	// the default OSIE URL. ${arch} in it is the client's architecture.
+	KernelURL string
+	// InitrdURL is KernelURL for the initrd.
+	InitrdURL string
 	// BaseURL is the URL where the OSIE parts are located.
 	BaseURL *url.URL
 	// Kernel is the name of the kernel file.

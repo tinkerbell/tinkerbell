@@ -1,0 +1,85 @@
+{{- if .Values.crds.enabled }}
+{{- if not .Values.webhook.enabled }}
+  {{- fail "crds.enabled requires webhook.enabled: the CRDs point the API server at the conversion webhook" }}
+{{- end }}
+{{- /*
+files/crds is crd/bases: a directory for each API version, oldest first below, with CRDs that
+serve and store that version alone. A CRD that several versions have is installed once: it is
+the CRD of the newest version, serving the versions of all of them and storing the newest, as
+crd.Merge builds it in Go.
+*/}}
+{{- $crds := dict }}
+{{- range $version := list "v1alpha1" "v1alpha2" }}
+{{- range $path, $_ := $.Files.Glob (printf "files/crds/%s/*.yaml" $version) }}
+{{- $crd := $.Files.Get $path | fromYaml }}
+{{- /* The directories also hold a kustomization.yaml. */}}
+{{- if eq (get $crd "kind") "CustomResourceDefinition" }}
+{{- with get $crds $crd.metadata.name }}
+{{- range .spec.versions }}
+{{- $_ := set . "storage" false }}
+{{- end }}
+{{- $_ := set $crd.spec "versions" (concat .spec.versions $crd.spec.versions) }}
+{{- end }}
+{{- $_ := set $crds $crd.metadata.name $crd }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $crd := $crds }}
+{{- /*
+Without crds.v1alpha1 the chart does not install v1alpha1: the CRD of a kind only v1alpha1 has is
+left out, and v1alpha1 of a kind both versions have is listed and not served. It stays listed
+because objects may still be stored as it. A new cluster gets the v1alpha2 API alone that way.
+
+A cluster that has v1alpha1 keeps it until Tinkerbell has replaced what is left of it and takes it
+out: a CRD that is left out is not deleted (the resource policy below keeps what a release no longer
+has), and a version the cluster serves stays served. The chart reads that from the cluster, so
+rendered without one (helm template) the version is not served.
+*/}}
+{{- $only := and (eq (len $crd.spec.versions) 1) (eq (first $crd.spec.versions).name "v1alpha1") }}
+{{- if or $.Values.crds.v1alpha1 (not $only) }}
+{{- if not $.Values.crds.v1alpha1 }}
+{{- $served := false }}
+{{- $installed := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" $crd.metadata.name }}
+{{- range dig "spec" "versions" list $installed }}
+{{- if and (eq .name "v1alpha1") .served }}
+{{- $served = true }}
+{{- end }}
+{{- end }}
+{{- range $crd.spec.versions }}
+{{- if eq .name "v1alpha1" }}
+{{- $_ := set . "served" $served }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Uninstalling the release must not delete the CRDs, and with them every object. */}}
+{{- $annotations := dict "helm.sh/resource-policy" "keep" }}
+{{- if gt (len $crd.spec.versions) 1 }}
+{{- $webhook := printf "%s-webhook" $.Values.name }}
+{{- $_ := set $annotations "cert-manager.io/inject-ca-from" (printf "%s/%s" $.Release.Namespace $webhook) }}
+{{- $service := dict "namespace" $.Release.Namespace "name" $webhook "path" "/convert" }}
+{{- $_ := set $crd.spec "conversion" (dict "strategy" "Webhook" "webhook" (dict "clientConfig" (dict "service" $service) "conversionReviewVersions" (list "v1"))) }}
+{{- end }}
+{{- $_ := set $crd.metadata "annotations" (merge $annotations $crd.metadata.annotations) }}
+---
+{{ toYaml $crd }}
+{{- /*
+A CRD that changes the version it stores does not rewrite the objects it has. A
+StorageVersionMigration has the cluster rewrite them as the version that is stored now, through the
+conversion webhook, and take the other out of the CRD's status.storedVersions. It waits for the
+webhook, which is served once Tinkerbell runs. Its name has the version, so that a later change of
+the stored version migrates again.
+*/}}
+{{- if and (gt (len $crd.spec.versions) 1) $.Values.crds.storageVersionMigration ($.Capabilities.APIVersions.Has "storagemigration.k8s.io/v1") }}
+---
+apiVersion: storagemigration.k8s.io/v1
+kind: StorageVersionMigration
+metadata:
+  name: {{ printf "%s-%s-%s" $.Values.name $crd.spec.names.plural (last $crd.spec.versions).name }}
+spec:
+  resource:
+    group: {{ $crd.spec.group }}
+    resource: {{ $crd.spec.names.plural }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

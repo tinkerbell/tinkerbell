@@ -103,8 +103,8 @@ func TestTaskReconcile(t *testing.T) {
 			taskName: "PowerOn",
 			action:   getAction("PowerOn"),
 			provider: &testProvider{Powerstate: "on", PowerSetOK: true, Proto: "rpc"},
-			secret:   createHMACSecret(),
-			task:     createTaskWithRPC("PowerOn", getAction("PowerOn"), createHMACSecret()),
+			secret:   taskHMACSecret(),
+			task:     createTaskWithRPC("PowerOn", getAction("PowerOn"), taskHMACSecret()),
 		},
 		"success power on with RPC provider w/o secrets": {
 			taskName: "PowerOn",
@@ -115,15 +115,15 @@ func TestTaskReconcile(t *testing.T) {
 			taskName: "PowerOn",
 			action:   getAction("PowerOn"),
 			provider: &testProvider{Powerstate: "on", PowerSetOK: true},
-			secret:   secretInNamespace(createSecret(), "default"),
-			task:     taskWithoutSecretNamespaces(createTask("PowerOn", getAction("PowerOn"), createSecret())),
+			secret:   taskSecret(),
+			task:     taskWithoutSecretNamespaces(createTask("PowerOn", getAction("PowerOn"), taskSecret())),
 		},
 		"success power on with rpc provider and a secret reference without a namespace": {
 			taskName: "PowerOn",
 			action:   getAction("PowerOn"),
 			provider: &testProvider{Powerstate: "on", PowerSetOK: true, Proto: "rpc"},
-			secret:   secretInNamespace(createHMACSecret(), "default"),
-			task:     taskWithoutSecretNamespaces(createTaskWithRPC("PowerOn", getAction("PowerOn"), createHMACSecret())),
+			secret:   taskHMACSecret(),
+			task:     taskWithoutSecretNamespaces(createTaskWithRPC("PowerOn", getAction("PowerOn"), taskHMACSecret())),
 		},
 		"failure on bmc open": {
 			taskName: "PowerOn", action: getAction("PowerOn"),
@@ -365,7 +365,7 @@ func TestTaskReconcile(t *testing.T) {
 			if tt.secret != nil {
 				secret = tt.secret
 			} else {
-				secret = createSecret()
+				secret = taskSecret()
 			}
 			var task *bmc.Task
 			if tt.task != nil {
@@ -605,7 +605,7 @@ func secretInNamespace(secret *corev1.Secret, namespace string) *corev1.Secret {
 // not reach the BMC (BMCs are routinely slow right after a power action); it must be requeued until
 // the task timeout is reached.
 func TestTaskReconcileStartedTaskSurvivesBMCConnectionError(t *testing.T) {
-	secret := createSecret()
+	secret := taskSecret()
 	task := createTask("PowerOff", getAction("HardOff"), secret)
 	started := metav1.NewTime(time.Now().Add(-10 * time.Second))
 	task.Status.StartTime = &started
@@ -633,7 +633,7 @@ func TestTaskReconcileStartedTaskSurvivesBMCConnectionError(t *testing.T) {
 
 // A OneTimeBootDeviceAction with an empty device list fails the Task instead of panicking.
 func TestTaskReconcileOneTimeBootDeviceWithoutDevices(t *testing.T) {
-	secret := createSecret()
+	secret := taskSecret()
 	task := createTask("BootPXE", bmc.Action{OneTimeBootDeviceAction: &bmc.OneTimeBootDeviceAction{Devices: []bmc.BootDevice{}}}, secret)
 
 	cluster := newClientBuilder().WithObjects(task, secret).Build()
@@ -656,7 +656,7 @@ func TestTaskReconcileOneTimeBootDeviceWithoutDevices(t *testing.T) {
 // Once a started Task exceeds the task timeout it is failed even when the BMC cannot be reached,
 // so a dead BMC cannot keep a Task requeuing forever.
 func TestTaskReconcileStartedTaskTimesOutWithoutBMC(t *testing.T) {
-	secret := createSecret()
+	secret := taskSecret()
 	task := createTask("PowerOff", getAction("HardOff"), secret)
 	started := metav1.NewTime(time.Now().Add(-time.Hour))
 	task.Status.StartTime = &started
@@ -699,7 +699,7 @@ func TestTaskReconcilePowerActionWaitsForTerminalState(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			secret := createSecret()
+			secret := taskSecret()
 			task := createTask(tt.taskName, tt.action, secret)
 			provider := &testProvider{Powerstate: tt.transitionRaw, PowerSetOK: true}
 
@@ -756,7 +756,7 @@ func TestTaskReconcilePowerActionWaitsForTerminalState(t *testing.T) {
 }
 
 func TestTaskReconcileSecureBootFailureMarksTaskFailed(t *testing.T) {
-	secret := createSecret()
+	secret := taskSecret()
 	task := createTask("enable", bmc.Action{SecureBoot: &bmc.SecureBootAction{Enable: toPtr(true)}}, secret)
 	cluster := newClientBuilder().WithObjects(task, secret).Build()
 	provider := &testProvider{ErrSetSecureBoot: errors.New("boom")}
@@ -807,7 +807,7 @@ func TestTaskReconcileCertificateImportBadReference(t *testing.T) {
 				Database:                   "db",
 				CertificatePEMConfigMapRef: bmc.ConfigMapKeyReference{Name: "test-cert", Key: "cert.pem"},
 			}}}
-			secret := createSecret()
+			secret := taskSecret()
 			task := createTask("import", action, secret)
 			objs := []client.Object{task, secret}
 			if tt.configMap != nil {
@@ -882,3 +882,9 @@ func assertSecureBootCalls(t *testing.T, action bmc.Action, provider *testProvid
 		}
 	}
 }
+
+// taskSecret and taskHMACSecret are the Secrets a Task's connection names, in the Task's namespace:
+// a connection's Secrets live in the namespace of the object that holds it.
+func taskSecret() *corev1.Secret { return secretInNamespace(createSecret(), "default") }
+
+func taskHMACSecret() *corev1.Secret { return secretInNamespace(createHMACSecret(), "default") }

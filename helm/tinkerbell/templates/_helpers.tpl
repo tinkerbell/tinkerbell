@@ -99,11 +99,29 @@ Usage: {{ include "tinkerbell.primaryNamespace" . }}
 
 {{/*
 enableCRDMigrations, or the profile default when empty or null: on with ClusterRole,
-off with Role, which cannot grant access to cluster-scoped CRDs.
+off with Role, which cannot grant access to cluster-scoped CRDs. It is off when the chart
+installs the CRDs: Tinkerbell installs them without the conversion webhook.
 Usage: {{ include "tinkerbell.enableCRDMigrations" . }}
 */}}
 {{- define "tinkerbell.enableCRDMigrations" -}}
 {{- $value := .Values.deployment.envs.globals.enableCRDMigrations -}}
+{{- if or (kindIs "invalid" $value) (eq (toString $value) "") -}}
+{{- and (eq .Values.rbac.type "ClusterRole") (not .Values.crds.enabled) -}}
+{{- else -}}
+{{- if and .Values.crds.enabled (eq (toString $value) "true") -}}
+  {{- fail "deployment.envs.globals.enableCRDMigrations and crds.enabled are both set: the CRDs are installed either by Tinkerbell or by the chart" -}}
+{{- end -}}
+{{- $value -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+enableV1alpha1Cleanup, or the profile default when empty or null: on with ClusterRole,
+off with Role, which cannot grant access to cluster-scoped CRDs.
+Usage: {{ include "tinkerbell.enableV1alpha1Cleanup" . }}
+*/}}
+{{- define "tinkerbell.enableV1alpha1Cleanup" -}}
+{{- $value := .Values.deployment.envs.globals.enableV1alpha1Cleanup -}}
 {{- if or (kindIs "invalid" $value) (eq (toString $value) "") -}}
 {{- eq .Values.rbac.type "ClusterRole" -}}
 {{- else -}}

@@ -1,0 +1,215 @@
+suite: v1alpha1 cleanup
+set:
+  trustedProxies: [127.0.0.1/24]
+  publicIP: 1.1.1.1
+  artifactsFileServer: http://2.2.2.2
+release:
+  namespace: tink
+tests:
+  - it: has Tinkerbell clean up v1alpha1 by default
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_V1ALPHA1_CLEANUP, value: "true"}
+
+  - it: does not, with a Role, which cannot delete or change CRDs
+    template: templates/deployment.yaml
+    set:
+      rbac.type: Role
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_V1ALPHA1_CLEANUP, value: "false"}
+
+  - it: does not when told not to
+    template: templates/deployment.yaml
+    set:
+      deployment.envs.globals.enableV1alpha1Cleanup: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_V1ALPHA1_CLEANUP, value: "false"}
+
+  - it: installs the v1alpha2 API alone by default
+    template: templates/crds.yaml
+    asserts:
+      # The CRDs of the kinds only v1alpha1 has are left out.
+      - hasDocuments:
+          count: 5
+      - matchRegex:
+          path: metadata.name
+          pattern: ^(hardware|workflows|tasks|policies)\.tinkerbell\.org$|^jobs\.bmc\.tinkerbell\.org$
+
+  - it: installs both API versions with crds.v1alpha1
+    template: templates/crds.yaml
+    set:
+      crds.v1alpha1: true
+    asserts:
+      - hasDocuments:
+          count: 9
+      - equal:
+          path: spec.versions[0].served
+          value: true
+        documentSelector:
+          path: metadata.name
+          value: hardware.tinkerbell.org
+      - containsDocument:
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          name: templates.tinkerbell.org
+          any: true
+
+  - it: lists v1alpha1 of a kind both versions have, and does not serve it in a new cluster
+    template: templates/crds.yaml
+    documentSelector:
+      path: metadata.name
+      value: workflows.tinkerbell.org
+    asserts:
+      - equal:
+          path: spec.versions[0].name
+          value: v1alpha1
+      - equal:
+          path: spec.versions[0].served
+          value: false
+      - equal:
+          path: spec.versions[0].storage
+          value: false
+      - equal:
+          path: spec.versions[1].name
+          value: v1alpha2
+      - equal:
+          path: spec.versions[1].served
+          value: true
+      - equal:
+          path: spec.versions[1].storage
+          value: true
+      # Objects stored as v1alpha1 are read through the conversion webhook.
+      - equal:
+          path: spec.conversion.strategy
+          value: Webhook
+
+  # An upgrade must not take v1alpha1 away from a cluster that uses it: Tinkerbell does, once nothing
+  # of v1alpha1 is left. The cluster below is one that upstream Tinkerbell installed its CRDs in, with
+  # a Job CRD that Tinkerbell has stopped serving v1alpha1 of.
+  - it: goes on serving v1alpha1 of a CRD while the cluster serves it
+    template: templates/crds.yaml
+    kubernetesProvider:
+      scheme:
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr:
+            group: apiextensions.k8s.io
+            version: v1
+            resource: customresourcedefinitions
+          namespaced: false
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: hardware.tinkerbell.org
+          spec:
+            versions:
+              - {name: v1alpha1, served: true, storage: true}
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: jobs.bmc.tinkerbell.org
+          spec:
+            versions:
+              - {name: v1alpha1, served: false, storage: false}
+              - {name: v1alpha2, served: true, storage: true}
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: templates.tinkerbell.org
+          spec:
+            versions:
+              - {name: v1alpha1, served: true, storage: true}
+    asserts:
+      # The CRDs of the kinds only v1alpha1 has are left as they are: they are not part of the release.
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: spec.versions[0].name
+          value: v1alpha1
+        documentSelector:
+          path: metadata.name
+          value: hardware.tinkerbell.org
+      - equal:
+          path: spec.versions[0].served
+          value: true
+        documentSelector:
+          path: metadata.name
+          value: hardware.tinkerbell.org
+      - equal:
+          path: spec.versions[0].storage
+          value: false
+        documentSelector:
+          path: metadata.name
+          value: hardware.tinkerbell.org
+      - equal:
+          path: spec.versions[1].storage
+          value: true
+        documentSelector:
+          path: metadata.name
+          value: hardware.tinkerbell.org
+      - equal:
+          path: spec.versions[0].served
+          value: false
+        documentSelector:
+          path: metadata.name
+          value: jobs.bmc.tinkerbell.org
+      # The cluster has no Workflow CRD.
+      - equal:
+          path: spec.versions[0].served
+          value: false
+        documentSelector:
+          path: metadata.name
+          value: workflows.tinkerbell.org
+
+  - it: has the cluster rewrite what is stored as v1alpha1
+    template: templates/crds.yaml
+    capabilities:
+      apiVersions:
+        - storagemigration.k8s.io/v1
+    asserts:
+      - hasDocuments:
+          count: 8
+      - equal:
+          path: spec.resource
+          value: {group: tinkerbell.org, resource: hardware}
+        documentSelector:
+          path: metadata.name
+          value: tinkerbell-hardware-v1alpha2
+      - equal:
+          path: spec.resource
+          value: {group: tinkerbell.org, resource: workflows}
+        documentSelector:
+          path: metadata.name
+          value: tinkerbell-workflows-v1alpha2
+      - equal:
+          path: spec.resource
+          value: {group: bmc.tinkerbell.org, resource: jobs}
+        documentSelector:
+          path: metadata.name
+          value: tinkerbell-jobs-v1alpha2
+
+  - it: does not in a cluster without the storage migration API
+    template: templates/crds.yaml
+    asserts:
+      - containsDocument:
+          apiVersion: storagemigration.k8s.io/v1
+          kind: StorageVersionMigration
+          any: true
+        not: true
+
+  - it: does not when told not to
+    template: templates/crds.yaml
+    capabilities:
+      apiVersions:
+        - storagemigration.k8s.io/v1
+    set:
+      crds.storageVersionMigration: false
+    asserts:
+      - hasDocuments:
+          count: 5

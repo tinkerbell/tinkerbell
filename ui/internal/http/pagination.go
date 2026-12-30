@@ -397,3 +397,115 @@ func GetPaginatedBMCTasks(tasks []webtpl.BMCTask, page, itemsPerPage int) webtpl
 		},
 	}
 }
+
+// GetPaginatedTasks creates paginated task data.
+func GetPaginatedTasks(tasks []webtpl.Task, page, itemsPerPage int) webtpl.TaskPageData {
+	totalItems := len(tasks)
+	totalPages := int(math.Ceil(float64(totalItems) / float64(itemsPerPage)))
+
+	if totalItems == 0 {
+		totalPages = 1
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+
+	startIndex := (page - 1) * itemsPerPage
+	endIndex := startIndex + itemsPerPage
+
+	if startIndex < 0 {
+		startIndex = 0
+	}
+	if endIndex > totalItems {
+		endIndex = totalItems
+	}
+	if startIndex > totalItems {
+		startIndex = totalItems
+	}
+
+	var paginatedTasks []webtpl.Task
+	if startIndex < totalItems && startIndex >= 0 && endIndex >= startIndex {
+		paginatedTasks = tasks[startIndex:endIndex]
+	}
+
+	startItem := 0
+	endItem := 0
+	if totalItems > 0 {
+		startItem = startIndex + 1
+		endItem = endIndex
+	}
+
+	return webtpl.TaskPageData{
+		Tasks: paginatedTasks,
+		Pagination: webtpl.PaginationData{
+			CurrentPage:  page,
+			TotalPages:   totalPages,
+			TotalItems:   totalItems,
+			ItemsPerPage: itemsPerPage,
+			StartItem:    startItem,
+			EndItem:      endItem,
+			ResourcePath: "/tasks",
+			TargetID:     "#tasks-content",
+		},
+	}
+}
+
+// GetPaginatedPolicies creates paginated policy data.
+func GetPaginatedPolicies(policies []webtpl.Policy, page, itemsPerPage int) webtpl.PolicyPageData {
+	totalItems := len(policies)
+	totalPages := int(math.Ceil(float64(totalItems) / float64(itemsPerPage)))
+
+	if totalItems == 0 {
+		totalPages = 1
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+
+	startIndex := (page - 1) * itemsPerPage
+	endIndex := startIndex + itemsPerPage
+
+	if startIndex < 0 {
+		startIndex = 0
+	}
+	if endIndex > totalItems {
+		endIndex = totalItems
+	}
+	if startIndex > totalItems {
+		startIndex = totalItems
+	}
+
+	var paginatedPolicies []webtpl.Policy
+	if startIndex < totalItems && startIndex >= 0 && endIndex >= startIndex {
+		paginatedPolicies = policies[startIndex:endIndex]
+	}
+
+	startItem := 0
+	endItem := 0
+	if totalItems > 0 {
+		startItem = startIndex + 1
+		endItem = endIndex
+	}
+
+	return webtpl.PolicyPageData{
+		Policies: paginatedPolicies,
+		Pagination: webtpl.PaginationData{
+			CurrentPage:  page,
+			TotalPages:   totalPages,
+			TotalItems:   totalItems,
+			ItemsPerPage: itemsPerPage,
+			StartItem:    startItem,
+			EndItem:      endItem,
+			ResourcePath: "/policies",
+			TargetID:     "#policies-content",
+		},
+	}
+}

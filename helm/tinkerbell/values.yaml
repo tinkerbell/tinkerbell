@@ -40,6 +40,15 @@ deployment:
       enableTinkServer: true
       enableTinkController: true
       enableUI: true
+      # enableSharedManager runs the Tink Controller, Rufio and the CRD conversion webhook in one controller
+      # manager, with one cache, one client and one leader election. Set it to false to give the Tink Controller
+      # and Rufio each a manager and a leader election of their own.
+      enableSharedManager: true
+      # enableV1alpha1Cleanup takes the deprecated v1alpha1 API out of the cluster once nothing of it is left:
+      # Tinkerbell deletes the CRDs of the kinds only v1alpha1 has when none of them has an object, and then
+      # stops serving v1alpha1 of Hardware, Workflow and Job. Set it to false while anything still creates
+      # v1alpha1 objects. Empty means true when rbac.type is ClusterRole, false when it is Role.
+      enableV1alpha1Cleanup: ""
       httpPort: 7080
       httpPortV6: "" # Defaults to httpPort when empty. Must equal httpPort when listenerFamilies is dual and service.enabled is true.
       httpsPort: 7443
@@ -247,6 +256,24 @@ deployment:
 name: tinkerbell
 publicIP:
 publicIPv6:
+# The chart installs the CRDs. Hardware, Workflow and Job serve v1alpha1 and v1alpha2, and the
+# CRDs point the API server at the conversion webhook, so this needs webhook.enabled.
+# Set false when the CRDs are installed separately, because the release must not create
+# cluster-scoped resources. The README describes how.
+crds:
+  enabled: true
+  # v1alpha1 installs the deprecated API version with the CRDs: the CRDs of the kinds only v1alpha1 has
+  # (Template, WorkflowRuleSet, bmc Machine and bmc Task), and v1alpha1 of Hardware, Workflow and Job.
+  # Without it a new cluster has the v1alpha2 API alone. A cluster that has v1alpha1 keeps it either
+  # way, until Tinkerbell has replaced what is left of it and takes it out (enableV1alpha1Cleanup):
+  # the chart then leaves the CRDs of the four kinds as they are, and goes on serving v1alpha1 of the
+  # other three while the cluster does. It reads that from the cluster, so when the chart is rendered
+  # without one (helm template), set this to true for a cluster that still uses v1alpha1.
+  v1alpha1: false
+  # storageVersionMigration has the cluster rewrite the Hardware, Workflows and Jobs that are still
+  # stored as v1alpha1, with a StorageVersionMigration for each of the three. It needs the
+  # storagemigration.k8s.io/v1 API, and is left out in a cluster that does not have it.
+  storageVersionMigration: true
 rbac:
   additionalRoleRules: []
   # Resource-based rule example:
@@ -323,6 +350,20 @@ service:
     app: tinkerbell
   type: LoadBalancer
 trustedProxies: []
+# The webhooks of the Tinkerbell API. The API server calls the conversion webhook to serve Hardware,
+# Workflow and Job objects as v1alpha1; they are stored as v1alpha2. cert-manager, which must be
+# installed in the cluster, issues their certificate.
+webhook:
+  enabled: true
+  port: 9443
+  # The API server asks Tinkerbell to validate a Hardware, Workflow, Task or Policy before it stores it:
+  # a MAC address another Hardware has, a template that does not parse and a pattern that does not
+  # compile are rejected when the object is written, not found when it is used.
+  validation:
+    enabled: true
+    # What the API server does with a write when it cannot reach Tinkerbell: Fail rejects the write,
+    # Ignore stores the object unvalidated.
+    failurePolicy: Fail
 
 optional:
   # enable migration to convert a 0.6.2 values.yaml to a v0.19.x values.yaml.

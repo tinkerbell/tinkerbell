@@ -16,7 +16,9 @@ import (
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -41,11 +43,12 @@ func TestTranslateInsecureTLS(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			opts := &controller.BMCOptions{
+			conn := v2Connection(t, bmc.Connection{
+				Host:            "127.0.0.1",
 				ProviderOptions: &bmc.ProviderOptions{RPC: &bmc.RPCOptions{ConsumerURL: srv.URL}},
 				InsecureTLS:     tt.insecureTLS,
-			}
-			cl := bmclib.NewClient("127.0.0.1", "", "", opts.Translate("127.0.0.1")...)
+			})
+			cl := bmclib.NewClient("127.0.0.1", "", "", controller.Translate(conn, controller.Credentials{})...)
 			cl.Registry.Drivers = cl.Registry.For("rpc")
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -84,11 +87,12 @@ func TestTranslateInsecureTLSGofish(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := &controller.BMCOptions{
+			conn := v2Connection(t, bmc.Connection{
+				Host:            u.Hostname(),
 				ProviderOptions: &bmc.ProviderOptions{Redfish: &bmc.RedfishOptions{Port: port}},
 				InsecureTLS:     insecureTLS,
-			}
-			cl := bmclib.NewClient(u.Hostname(), "user", "pass", opts.Translate(u.Hostname())...)
+			})
+			cl := bmclib.NewClient(u.Hostname(), "user", "pass", controller.Translate(conn, controller.Credentials{})...)
 			cl.Registry.Drivers = cl.Registry.For("gofish")
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -106,11 +110,11 @@ func TestTranslateInsecureTLSGofish(t *testing.T) {
 	}
 }
 
-// recordInsecureTLS returns a ClientFunc that records the InsecureTLS of every BMCOptions it is
-// given, then fails to connect, so the reconcilers stop before talking to a BMC.
+// recordInsecureTLS returns a ClientFunc that records whether every connection it is given
+// skips TLS verification, then fails to connect, so the reconcilers stop before talking to a BMC.
 func recordInsecureTLS(got *[]bool) controller.ClientFunc {
-	return func(_ context.Context, _ logr.Logger, _, _, _ string, opts *controller.BMCOptions) (*bmclib.Client, error) {
-		*got = append(*got, opts.InsecureTLS)
+	return func(_ context.Context, _ logr.Logger, conn *bmcv2.Connection, _ controller.Credentials) (*bmclib.Client, error) {
+		*got = append(*got, conn.TLS != nil && conn.TLS.VerificationDisabled != nil && *conn.TLS.VerificationDisabled)
 		return nil, errors.New("not connecting in this test")
 	}
 }
@@ -137,6 +141,7 @@ func TestTaskReconcileInsecureTLS(t *testing.T) {
 	for _, insecureTLS := range []bool{true, false} {
 		t.Run(fmt.Sprintf("insecureTLS %v", insecureTLS), func(t *testing.T) {
 			secret := createSecret()
+			secret.Namespace = "default" // a connection reads its Secret from its own namespace
 			task := createTask("PowerOn", getAction("PowerOn"), secret)
 			task.Spec.Connection.InsecureTLS = insecureTLS
 			cluster := newClientBuilder().WithObjects(task, secret).Build()
@@ -150,4 +155,10 @@ func TestTaskReconcileInsecureTLS(t *testing.T) {
 			}
 		})
 	}
+}
+
+// v2Connection returns the v1alpha2 form of the connection of a bmc Machine in the default namespace.
+func v2Connection(t *testing.T, c bmc.Connection) *bmcv2.Connection {
+	t.Helper()
+	return machineConnection(t, &bmc.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: bmc.MachineSpec{Connection: c}})
 }

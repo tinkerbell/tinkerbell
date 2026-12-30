@@ -31,7 +31,7 @@ func TestTaskReconcileReplacedTask(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			secret := createSecret()
+			secret := taskSecret()
 			task := createTask("PowerOn", getAction("PowerOn"), secret)
 			if tt.started {
 				started := metav1.NewTime(time.Now().Add(-10 * time.Second))

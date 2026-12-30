@@ -97,14 +97,16 @@ func TestKindToRoute(t *testing.T) {
 		kind      string
 		wantRoute string
 	}{
-		{kind: "Hardware", wantRoute: "/hardware"},
-		{kind: "Workflow", wantRoute: "/workflows"},
-		{kind: "Template", wantRoute: "/templates"},
-		{kind: "WorkflowRuleSet", wantRoute: "/workflows/rulesets"},
-		{kind: "Job", wantRoute: "/bmc/jobs"},
-		{kind: "Machine", wantRoute: "/bmc/machines"},
-		{kind: "Task", wantRoute: "/bmc/tasks"},
-		{kind: "Unknown", wantRoute: ""},
+		{kind: "tinkerbell.org/Hardware", wantRoute: "/hardware"},
+		{kind: "tinkerbell.org/Workflow", wantRoute: "/workflows"},
+		{kind: "tinkerbell.org/Task", wantRoute: "/tasks"},
+		{kind: "tinkerbell.org/Policy", wantRoute: "/policies"},
+		{kind: "tinkerbell.org/Template", wantRoute: "/templates"},
+		{kind: "tinkerbell.org/WorkflowRuleSet", wantRoute: "/workflows/rulesets"},
+		{kind: "bmc.tinkerbell.org/Job", wantRoute: "/bmc/jobs"},
+		{kind: "bmc.tinkerbell.org/Machine", wantRoute: "/bmc/machines"},
+		{kind: "bmc.tinkerbell.org/Task", wantRoute: "/bmc/tasks"},
+		{kind: "tinkerbell.org/Unknown", wantRoute: ""},
 	}
 
 	for _, tt := range tests {
@@ -602,6 +604,27 @@ func TestCRDInfo_HasVersions(t *testing.T) {
 			if crd.Version == "" {
 				t.Errorf("CRD %s.%s has empty version", crd.Kind, group.Name)
 			}
+		}
+	}
+}
+
+func TestGetDashboardData_V1Alpha2Routes(t *testing.T) {
+	want := map[string]string{
+		"tinkerbell.org/Hardware": "/hardware",
+		"tinkerbell.org/Task":     "/tasks",
+		"tinkerbell.org/Policy":   "/policies",
+		"tinkerbell.org/Workflow": "/workflows",
+		"bmc.tinkerbell.org/Job":  "/bmc/jobs",
+	}
+	got := map[string]string{}
+	for _, group := range GetDashboardDataForVersion("v1alpha2").Groups {
+		for _, c := range group.CRDs {
+			got[group.Name+"/"+c.Kind] = c.Route
+		}
+	}
+	for kind, route := range want {
+		if got[kind] != route {
+			t.Errorf("route of %s = %q, want %q", kind, got[kind], route)
 		}
 	}
 }

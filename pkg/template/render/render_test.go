@@ -3,6 +3,7 @@ package render_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -785,5 +786,86 @@ func TestValueOutputCapDisabled(t *testing.T) {
 	}
 	if n := len(got.(map[string]any)["big"].(string)); n != 4096 {
 		t.Fatalf("len = %d, want 4096", n)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	tests := map[string]struct {
+		doc       map[string]any
+		opts      []render.Option
+		wantField string
+		wantCycle bool
+	}{
+		"no templates": {doc: map[string]any{"a": "plain", "n": 1}},
+		"templates that parse": {
+			doc: map[string]any{"name": "x", "greeting": "hello {{ .self.name }}", "other": "{{ .missing.at.check }}"},
+		},
+		"a template that does not parse": {
+			doc:       map[string]any{"spec": map[string]any{"items": []any{"ok", "{{ .a "}}},
+			wantField: "spec.items[1]",
+		},
+		"a function that is not there": {
+			doc:       map[string]any{"a": "{{ nosuch 1 }}"},
+			wantField: "a",
+		},
+		"a function that is there": {
+			doc:  map[string]any{"a": "{{ shout 1 }}"},
+			opts: []render.Option{render.WithFuncs(template.FuncMap{"shout": func(int) string { return "" }})},
+		},
+		"a skipped field is not parsed": {
+			doc:  map[string]any{"raw": "{{ .a ", "a": "{{ .self.raw }}"},
+			opts: []render.Option{render.WithSkip(func(path string) bool { return path == "raw" })},
+		},
+		"a cycle": {
+			doc:       map[string]any{"a": "{{ .self.b }}", "b": "{{ .self.a }}"},
+			wantCycle: true,
+		},
+		"a cycle under another self key": {
+			doc:       map[string]any{"a": "{{ .task.b }}", "b": "{{ .task.a }}"},
+			opts:      []render.Option{render.WithSelfKey("task")},
+			wantCycle: true,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			before := fmt.Sprint(tt.doc)
+			err := render.Check(tt.doc, tt.opts...)
+			if after := fmt.Sprint(tt.doc); after != before {
+				t.Errorf("the document changed: %s, was %s", after, before)
+			}
+			var fieldErr *render.FieldError
+			switch {
+			case tt.wantField != "":
+				if !errors.As(err, &fieldErr) || fieldErr.Path != tt.wantField {
+					t.Errorf("error = %v, want a render.FieldError of %s", err, tt.wantField)
+				}
+			case tt.wantCycle:
+				if !errors.Is(err, render.ErrReferenceCycle) {
+					t.Errorf("error = %v, want a reference cycle", err)
+				}
+			case err != nil:
+				t.Errorf("error = %v, want none", err)
+			}
+		})
+	}
+}
+
+// What Check accepts, Value parses, and what it rejects, Value rejects for the same field.
+func TestCheckAgreesWithValue(t *testing.T) {
+	for name, doc := range map[string]func() map[string]any{
+		"parses":         func() map[string]any { return map[string]any{"a": "x", "b": "{{ .self.a }}"} },
+		"does not parse": func() map[string]any { return map[string]any{"a": "x", "b": "{{ .self.a"} },
+		"cycle":          func() map[string]any { return map[string]any{"a": "{{ .self.b }}", "b": "{{ .self.a }}"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			checked := render.Check(doc())
+			_, rendered := render.Value(doc(), nil)
+			if (checked == nil) != (rendered == nil) {
+				t.Fatalf("Check: %v, Value: %v", checked, rendered)
+			}
+			if checked != nil && checked.Error() != rendered.Error() {
+				t.Errorf("Check: %v, Value: %v", checked, rendered)
+			}
+		})
 	}
 }

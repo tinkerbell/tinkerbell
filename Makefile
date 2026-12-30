@@ -41,6 +41,7 @@ HELM_REPO_NAME ?= ghcr.io/tinkerbell/charts
 # Tool versions
 GOIMPORT_VER           := latest
 CONTROLLER_GEN_VERSION := v0.23.0
+CONVERSION_GEN_VERSION := v0.36.7 # the version of the k8s.io modules in go.mod
 BUF_VERSION            := v1.74.0
 PROTOC_GEN_GO_GRPC_VER := v1.6.2   # must be in sync with the version in buf.gen.yaml
 PROTOC_GEN_GO_VER      := v1.36.12 # must be in sync with the version in buf.gen.yaml
@@ -55,6 +56,7 @@ HELM_UNITTEST_VERSION  := v1.2.1
 TOOLS_DIR := $(PWD)/out/tools
 GOIMPORTS_FQP := $(TOOLS_DIR)/goimports-$(GOIMPORT_VER)
 CONTROLLER_GEN_FQP := $(TOOLS_DIR)/controller-gen-$(CONTROLLER_GEN_VERSION)
+CONVERSION_GEN_FQP := $(TOOLS_DIR)/conversion-gen-$(CONVERSION_GEN_VERSION)
 BUF_FQP := $(TOOLS_DIR)/buf-$(BUF_VERSION)
 PROTOC_GEN_GO_GRPC_FQP := $(TOOLS_DIR)/protoc-gen-go-grpc-$(PROTOC_GEN_GO_GRPC_VER)
 PROTOC_GEN_GO_FQP := $(TOOLS_DIR)/protoc-gen-go-$(PROTOC_GEN_GO_VER)
@@ -107,7 +109,7 @@ fmt: $(GOIMPORTS_FQP) ## Run go fmt
 	go fmt ./...
 	$(GOIMPORTS_FQP) -w .
 
-FILE_TO_NOT_INCLUDE_IN_COVERAGE := script/version/main.go|*.pb.go|zz_generated.deepcopy.go|facility_string.go|severity_string.go|*_templ.go
+FILE_TO_NOT_INCLUDE_IN_COVERAGE := script/version/main.go|*.pb.go|zz_generated.deepcopy.go|zz_generated.conversion.go|facility_string.go|severity_string.go|*_templ.go
 
 .PHONY: coverage
 coverage: test ## Show test coverage
@@ -205,8 +207,14 @@ manifests-v1alpha1: $(CONTROLLER_GEN_FQP) ## Generate v1alpha1 CRDs
 manifests-v1alpha2: $(CONTROLLER_GEN_FQP) ## Generate v1alpha2 CRDs
 	(cd api/v1alpha2; $(CONTROLLER_GEN_FQP) crd webhook paths="./..." output:crd:artifacts:config=../../crd/bases/v1alpha2)
 
+# The webhook configurations come from the +kubebuilder:webhook markers of pkg/webhooks. The Helm chart
+# installs them, with the name, the Service and the CA of the release (templates/webhook.yaml).
+.PHONY: manifests-webhooks
+manifests-webhooks: $(CONTROLLER_GEN_FQP) ## Generate the webhook configurations of the Helm chart
+	$(CONTROLLER_GEN_FQP) webhook paths="./pkg/webhooks/..." output:webhook:dir=helm/tinkerbell/files/webhooks
+
 .PHONY: manifests
-manifests: manifests-v1alpha1 manifests-v1alpha2 ## Generate all CRDs
+manifests: manifests-v1alpha1 manifests-v1alpha2 manifests-webhooks ## Generate all CRDs and webhook configurations
 
 # controller-gen must run inside the nested api/ module: every +kubebuilder:object
 # type lives in the github.com/tinkerbell/tinkerbell/api module, which the root
@@ -216,8 +224,22 @@ generate-deepcopy: $(CONTROLLER_GEN_FQP) ## Generate DeepCopy, DeepCopyInto, and
 	(cd api; $(CONTROLLER_GEN_FQP) object:headerFile="boilerplate.go.txt" paths="./...")
 	$(MAKE) fmt
 
+# The conversions between v1alpha1 and v1alpha2 (api/v1alpha1/*/zz_generated.conversion.go) are
+# generated from the +k8s:conversion-gen tags in the doc.go of the v1alpha1 packages. Like
+# controller-gen, conversion-gen must run inside the nested api/ module.
+#
+# --skip-unsafe: by default conversion-gen converts between two types whose fields have the same types
+# in the same order with an unsafe pointer cast, and it does not compare the names of the fields.
+# v1alpha2 renames and reorders fields (IPXE has url, contents, binary in v1alpha1 and binary, script,
+# url in v1alpha2), so a cast would move values between fields. Without it every field is converted
+# by name.
+.PHONY: generate-conversions
+generate-conversions: $(CONVERSION_GEN_FQP) ## Generate the conversion functions between the API versions.
+	(cd api; $(CONVERSION_GEN_FQP) --skip-unsafe --output-file=zz_generated.conversion.go --go-header-file=boilerplate.go.txt ./v1alpha1/tinkerbell ./v1alpha1/bmc)
+	$(MAKE) fmt
+
 .PHONY: generate
-generate: generate-deepcopy generate-proto generate-go ui-generate manifests ## Run all code generation steps
+generate: generate-deepcopy generate-conversions generate-proto generate-go ui-generate manifests ## Run all code generation steps
 
 .PHONY: dep-graph
 dep-graph: $(GODEPGRAPH_FQP) ## Generate a dependency graph
@@ -307,6 +329,11 @@ $(CONTROLLER_GEN_FQP):
 	GOBIN=$(TOOLS_DIR) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)
 	@mv $(TOOLS_DIR)/controller-gen $(CONTROLLER_GEN_FQP)
 
+# conversion-gen is built from its sources, with function names that fit the API packages: see the
+# script.
+$(CONVERSION_GEN_FQP): script/build_conversion_gen.sh
+	script/build_conversion_gen.sh $(CONVERSION_GEN_VERSION) $(CONVERSION_GEN_FQP)
+
 $(PROTOC_GEN_GO_GRPC_FQP):
 	GOBIN=$(TOOLS_DIR) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VER)
 	@mv $(TOOLS_DIR)/protoc-gen-go-grpc $(PROTOC_GEN_GO_GRPC_FQP)
@@ -335,7 +362,7 @@ $(GO_LICENSES_FQP):
 	@mv $(TOOLS_DIR)/go-licenses $(GO_LICENSES_FQP)
 
 .PHONY: tools
-tools: $(GOIMPORTS_FQP) $(CONTROLLER_GEN_FQP) $(PROTOC_GEN_GO_GRPC_FQP) $(PROTOC_GEN_GO_FQP) $(BUF_FQP) $(UPX_FQP) $(GODEPGRAPH_FQP) $(GO_LICENSES_FQP) ## Install all tools
+tools: $(GOIMPORTS_FQP) $(CONTROLLER_GEN_FQP) $(CONVERSION_GEN_FQP) $(PROTOC_GEN_GO_GRPC_FQP) $(PROTOC_GEN_GO_FQP) $(BUF_FQP) $(UPX_FQP) $(GODEPGRAPH_FQP) $(GO_LICENSES_FQP) ## Install all tools
 
 ############## Third-party license bundle ##############
 # Collect LICENSE and NOTICE files for every Go module compiled into the

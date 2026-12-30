@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	bmcv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -101,8 +102,8 @@ func TestHandleBMCJobList_Empty(t *testing.T) {
 func TestHandleBMCJobList_WithData(t *testing.T) {
 	kubeClient := newFakeKubeClient(
 		newTestNamespace("default"),
-		newTestBMCJob("job-1", "default", "bmc-1", []bmcv1alpha1.JobCondition{
-			{Type: bmcv1alpha1.JobCompleted, Status: bmcv1alpha1.ConditionTrue},
+		newTestBMCJob("job-1", "default", "bmc-1", []bmcv1alpha2.Condition{
+			{Type: bmcv1alpha2.ConditionTypeCompleted, Status: bmcv1alpha2.ConditionStatusTrue},
 		}),
 	)
 
@@ -122,8 +123,8 @@ func TestHandleBMCJobList_WithData(t *testing.T) {
 func TestHandleBMCJobDetail_Found(t *testing.T) {
 	kubeClient := newFakeKubeClient(
 		newTestNamespace("default"),
-		newTestBMCJob("job-1", "default", "bmc-1", []bmcv1alpha1.JobCondition{
-			{Type: bmcv1alpha1.JobCompleted, Status: bmcv1alpha1.ConditionTrue},
+		newTestBMCJob("job-1", "default", "bmc-1", []bmcv1alpha2.Condition{
+			{Type: bmcv1alpha2.ConditionTypeCompleted, Status: bmcv1alpha2.ConditionStatusTrue},
 		}),
 	)
 

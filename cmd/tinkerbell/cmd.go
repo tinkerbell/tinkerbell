@@ -65,6 +65,10 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		HTTPPortV6:           defaultHTTPPort,
 		HTTPSPort:            defaultHTTPSPort,
 		HTTPSPortV6:          defaultHTTPSPort,
+
+		EnableV1alpha1Cleanup: true,
+		EnableSharedManager:   true,
+
 		EmbeddedGlobalConfig: flag.EmbeddedGlobalConfig{
 			EnableKubeAPIServer: (embeddedApiserverExecute != nil),
 			EnableETCD:          (embeddedEtcdExecute != nil),
@@ -74,6 +78,7 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 			QPS:   defaultQPS,   // Default QPS value. A negative value disables client-side ratelimiting.
 			Burst: defaultBurst, // Default burst value.
 		},
+		Webhook: flag.WebhookConfig{Port: defaultWebhookPort},
 	}
 
 	s := &flag.SmeeConfig{
@@ -398,7 +403,12 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 				return startupErr(fmt.Errorf("failed to wait for API server health: %w", err))
 			}
 
-			tb, err := crd.NewTinkerbell(crd.WithLogger(cliLog), crd.WithRestConfig(backendNoIndexes.ClientConfig))
+			crdOpts := []crd.ConfigOption{crd.WithLogger(cliLog), crd.WithRestConfig(backendNoIndexes.ClientConfig)}
+			if globals.EnableV1alpha1Cleanup {
+				// What the cleanup deletes is not installed again.
+				crdOpts = append(crdOpts, crd.WithCleanup())
+			}
+			tb, err := crd.NewTinkerbell(crdOpts...)
 			if err != nil {
 				return startupErr(fmt.Errorf("failed to create CRD migrator: %w", err))
 			}
@@ -407,6 +417,16 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 			}
 			cliLog.Info("CRD migrations completed")
 		}
+
+		// Which kinds Tinkerbell has controllers, watches and indexes for is decided once, by what the
+		// cluster serves when they are made, below. So the cleanup of v1alpha1 does first all it can do
+		// now, and Tinkerbell starts again when the kinds change later.
+		kinds, err := newDeprecatedKinds(ctx, cliLog, globals)
+		if err != nil {
+			return startupErr(err)
+		}
+		g.Go(kinds.clean(ctx))
+		g.Go(kinds.watch(ctx))
 
 		b, err := newKubeBackend(ctx,
 			globals.BackendKubeConfig,
@@ -419,6 +439,34 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		if err != nil {
 			return startupErr(fmt.Errorf("failed to create kube backend: %w", err))
 		}
+		// All that controller-runtime runs: the webhooks of the API, the CRD conversion among them, and
+		// the controllers of the Tink controller and Rufio. They share one manager, or the Tink controller
+		// and Rufio each have their own.
+		controllers := controllerManagerConfig{
+			namespaces: globals.BackendKubeNamespaces,
+			webhook:    globals.Webhook,
+		}
+		if globals.EnableTinkController {
+			tc.Config.ReferenceResolver = b
+			controllers.tinkController = tc.Config
+			controllers.tinkControllerLog = getLogger(ternary((tc.LogLevel != 0), tc.LogLevel, globals.LogLevel)).WithName("tink-controller")
+		}
+		if globals.EnableRufio {
+			controllers.rufio = rc.Config
+			controllers.rufioLog = getLogger(ternary((rc.LogLevel != 0), rc.LogLevel, globals.LogLevel)).WithName("rufio")
+		}
+		for _, m := range controllers.managers(globals.EnableSharedManager) {
+			mgr, err := newControllerManager(ctx, b.ClientConfig, m.logger(log), m)
+			if err != nil {
+				return startupErr(fmt.Errorf("failed to create the manager %s: %w", m.name, err))
+			}
+			g.Go(func() error {
+				if err := mgr.Start(ctx); err != nil {
+					return fmt.Errorf("manager %s: %w", m.name, err)
+				}
+				return nil
+			})
+		}
 		backendReady := readyChecks.add("backend")
 		g.Go(func() error {
 			if b.WaitForCacheSync(ctx) {
@@ -429,9 +477,6 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		s.Config.Backend = b.RenderedReader()
 		h.Config.SetBackendFromFilterer(b.RenderedReader())
 		ts.Config.SetBackends(b)
-		tc.Config.Client = b.ClientConfig
-		tc.Config.ReferenceResolver = b
-		rc.Config.Client = b.ClientConfig
 		ssc.Config.Backend = b
 		if uic.Config.EnableAutoLogin {
 			uic.Config.AutoLoginRestConfig = b.ClientConfig
@@ -507,31 +552,20 @@ func executeWithOutput(ctx context.Context, cancel context.CancelFunc, args []st
 		return nil
 	})
 
-	// Tink Controller
-	g.Go(func() error {
-		if !globals.EnableTinkController {
-			cliLog.Info("tink controller service is disabled")
-			return nil
-		}
-		ll := ternary((tc.LogLevel != 0), tc.LogLevel, globals.LogLevel)
-		if err := tc.Config.Start(ctx, getLogger(ll).WithName("tink-controller")); err != nil {
-			return fmt.Errorf("failed to start tink controller service: %w", err)
-		}
-		return nil
-	})
-
-	// Rufio Controller
-	g.Go(func() error {
-		if !globals.EnableRufio {
-			cliLog.Info("rufio service is disabled")
-			return nil
-		}
-		ll := ternary((rc.LogLevel != 0), rc.LogLevel, globals.LogLevel)
-		if err := rc.Config.Start(ctx, getLogger(ll).WithName("rufio")); err != nil {
-			return fmt.Errorf("failed to start rufio service: %w", err)
-		}
-		return nil
-	})
+	// The Tink controller and Rufio run in the controller manager, which was started with the kube
+	// backend. They have nothing to run on without it.
+	switch {
+	case !globals.EnableTinkController:
+		cliLog.Info("tink controller service is disabled")
+	case globals.Backend != "kube":
+		return startupErr(fmt.Errorf("failed to start tink controller service: it needs the kube backend, and the backend is %q", globals.Backend))
+	}
+	switch {
+	case !globals.EnableRufio:
+		cliLog.Info("rufio service is disabled")
+	case globals.Backend != "kube":
+		return startupErr(fmt.Errorf("failed to start rufio service: it needs the kube backend, and the backend is %q", globals.Backend))
+	}
 
 	// SecondStar
 	g.Go(func() error {

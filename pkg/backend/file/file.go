@@ -3,7 +3,9 @@ package file
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +13,9 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/go-logr/logr"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/api/conversion"
+	v1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -85,7 +89,7 @@ func NewWatcher(l logr.Logger, f string) (*Watcher, error) {
 }
 
 // ReadHardware looks up a Hardware object by name from the in-memory data.
-func (w *Watcher) ReadHardware(ctx context.Context, name, namespace string) (*tinkerbell.Hardware, error) {
+func (w *Watcher) ReadHardware(ctx context.Context, name, namespace string) (*v1alpha2.Hardware, error) {
 	tracer := otel.Tracer(tracerName)
 	_, span := tracer.Start(ctx, "backend.file.ReadHardware")
 	defer span.End()
@@ -94,8 +98,8 @@ func (w *Watcher) ReadHardware(ctx context.Context, name, namespace string) (*ti
 	d := w.data
 	w.dataMu.RUnlock()
 
-	var hwList []tinkerbell.Hardware
-	if err := yaml.Unmarshal(d, &hwList); err != nil {
+	var hwList []v1alpha2.Hardware
+	if err := readHardware(d, &hwList); err != nil {
 		err := fmt.Errorf("%w: %v", errFileFormat, err)
 		w.Log.Error(err, "failed to unmarshal file data")
 		span.SetStatus(codes.Error, err.Error())
@@ -120,7 +124,11 @@ func (w *Watcher) ReadHardware(ctx context.Context, name, namespace string) (*ti
 
 // FilterHardware looks up a single Hardware object from the in-memory data using selector-based filtering.
 // Exactly one result is expected; zero results returns a not-found error and multiple results returns a multiple-found error.
-func (w *Watcher) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
+//
+// The file may hold Hardware of either version. An entry whose apiVersion is
+// tinkerbell.org/v1alpha2 is read as is; any other entry is read as v1alpha1 and
+// converted, the way the API server serves v1alpha1 Hardware as v1alpha2.
+func (w *Watcher) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
 	tracer := otel.Tracer(tracerName)
 	_, span := tracer.Start(ctx, "backend.file.FilterHardware")
 	defer span.End()
@@ -129,15 +137,15 @@ func (w *Watcher) FilterHardware(ctx context.Context, opts data.HardwareFilter) 
 	d := w.data
 	w.dataMu.RUnlock()
 
-	var hwList []tinkerbell.Hardware
-	if err := yaml.Unmarshal(d, &hwList); err != nil {
+	var hwList []v1alpha2.Hardware
+	if err := readHardware(d, &hwList); err != nil {
 		err := fmt.Errorf("%w: %v", errFileFormat, err)
 		w.Log.Error(err, "failed to unmarshal file data")
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 
-	var matches []*tinkerbell.Hardware
+	var matches []*v1alpha2.Hardware
 	for i := range hwList {
 		hw := &hwList[i]
 		if matchHardware(hw, opts) {
@@ -160,20 +168,55 @@ func (w *Watcher) FilterHardware(ctx context.Context, opts data.HardwareFilter) 
 	}
 }
 
+// readHardware reads the Hardware in d into out as v1alpha2.
+func readHardware(d []byte, out *[]v1alpha2.Hardware) error {
+	var docs []json.RawMessage
+	if err := yaml.Unmarshal(d, &docs); err != nil {
+		return err
+	}
+
+	for i, doc := range docs {
+		var tm struct {
+			APIVersion string `json:"apiVersion"`
+		}
+		if err := json.Unmarshal(doc, &tm); err != nil {
+			return fmt.Errorf("entry %d: %w", i, err)
+		}
+		hw := v1alpha2.Hardware{}
+		if tm.APIVersion == v1alpha2.GroupVersion.String() {
+			if err := json.Unmarshal(doc, &hw); err != nil {
+				return fmt.Errorf("entry %d: %w", i, err)
+			}
+			*out = append(*out, hw)
+			continue
+		}
+		old := v1alpha1.Hardware{}
+		if err := json.Unmarshal(doc, &old); err != nil {
+			return fmt.Errorf("entry %d: %w", i, err)
+		}
+		if err := old.ConvertTo(&hw); err != nil {
+			return fmt.Errorf("convert entry %d (%s/%s) to v1alpha2: %w", i, old.Namespace, old.Name, err)
+		}
+		*out = append(*out, hw)
+	}
+
+	return nil
+}
+
 // UpdateHardware is not supported by the file backend as it is read-only.
-func (w *Watcher) UpdateHardware(_ context.Context, _ *tinkerbell.Hardware, _ data.UpdateOptions) error {
+func (w *Watcher) UpdateHardware(_ context.Context, _ *v1alpha2.Hardware, _ data.UpdateOptions) error {
 	return fmt.Errorf("file backend does not support hardware updates")
 }
 
 // matchHardware checks if a Hardware object matches all the given filter selectors (AND logic).
-func matchHardware(hw *tinkerbell.Hardware, opts data.HardwareFilter) bool {
+func matchHardware(hw *v1alpha2.Hardware, opts data.HardwareFilter) bool {
 	if opts.InNamespace != "" && hw.Namespace != opts.InNamespace {
 		return false
 	}
 	if opts.ByName != "" && hw.Name != opts.ByName {
 		return false
 	}
-	if opts.ByAgentID != "" && hw.Spec.AgentID != opts.ByAgentID {
+	if opts.ByAgentID != "" && (hw.Spec.Agent == nil || hw.Spec.Agent.ID != opts.ByAgentID) {
 		return false
 	}
 	if opts.ByMACAddress != "" && !hardwareHasMAC(hw, opts.ByMACAddress) {
@@ -182,29 +225,25 @@ func matchHardware(hw *tinkerbell.Hardware, opts data.HardwareFilter) bool {
 	if opts.ByIPAddress != "" && !hardwareHasIP(hw, opts.ByIPAddress) {
 		return false
 	}
-	if opts.ByInstanceID != "" && (hw.Spec.Metadata == nil || hw.Spec.Metadata.Instance == nil || hw.Spec.Metadata.Instance.ID != opts.ByInstanceID) {
+	if opts.ByInstanceID != "" && (hw.Spec.Instance == nil || hw.Spec.Instance.LookupID != opts.ByInstanceID) {
 		return false
 	}
 	// At least one selector must be set for a match.
 	return opts.ByName != "" || opts.ByAgentID != "" || opts.ByMACAddress != "" || opts.ByIPAddress != "" || opts.ByInstanceID != ""
 }
 
-func hardwareHasMAC(hw *tinkerbell.Hardware, mac string) bool {
-	for _, iface := range hw.Spec.Interfaces {
-		if iface.DHCP != nil && strings.EqualFold(iface.DHCP.MAC, mac) {
+func hardwareHasMAC(hw *v1alpha2.Hardware, mac string) bool {
+	for m := range hw.Spec.NetworkInterfaces {
+		if strings.EqualFold(string(m), mac) {
 			return true
 		}
 	}
 	return false
 }
 
-func hardwareHasIP(hw *tinkerbell.Hardware, ip string) bool {
-	for _, iface := range hw.Spec.Interfaces {
-		if iface.DHCP != nil && iface.DHCP.IP != nil && iface.DHCP.IP.Address == ip {
-			return true
-		}
-	}
-	return false
+func hardwareHasIP(hw *v1alpha2.Hardware, ip string) bool {
+	want, err := netip.ParseAddr(ip)
+	return err == nil && conversion.HardwareHasIP(hw, want)
 }
 
 // Start starts watching a file for changes and updates the in memory data (w.data) on changes.

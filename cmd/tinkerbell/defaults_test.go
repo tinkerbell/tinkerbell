@@ -3,7 +3,6 @@ package main
 import (
 	"net"
 	"net/netip"
-	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -248,7 +247,6 @@ func TestValidatePublicAddressFamilies(t *testing.T) {
 func TestFollowBackendNamespace(t *testing.T) {
 	type result struct {
 		lease, discovery string
-		cache            []string
 		crdMigrations    bool
 	}
 	tests := map[string]struct {
@@ -260,31 +258,31 @@ func TestFollowBackendNamespace(t *testing.T) {
 	}{
 		"empty, in cluster":     {inCluster: true, want: result{discovery: "default", crdMigrations: true}},
 		"empty, out of cluster": {want: result{lease: "default", discovery: "default", crdMigrations: true}},
-		"one":                   {backendNamespaces: []string{"tink"}, inCluster: true, want: result{"tink", "tink", []string{"tink"}, false}},
+		"one":                   {backendNamespaces: []string{"tink"}, inCluster: true, want: result{"tink", "tink", false}},
 		"one, explicit values win": {
 			backendNamespaces: []string{"tink"}, inCluster: true, explicit: true,
-			want: result{"lease", "discovery", []string{"tink"}, true},
+			want: result{"lease", "discovery", true},
 		},
 		"several, in cluster, pod namespace watched": {
 			backendNamespaces: []string{"tink-a", "tink-system"}, inCluster: true, podNamespace: "tink-system",
-			want: result{"tink-system", "tink-system", []string{"tink-a", "tink-system"}, false},
+			want: result{"tink-system", "tink-system", false},
 		},
 		"several, in cluster, pod namespace not watched": {
 			backendNamespaces: []string{"tink-a", "tink-b"}, inCluster: true, podNamespace: "tink-system",
-			want: result{"tink-a", "tink-a", []string{"tink-a", "tink-b"}, false},
+			want: result{"tink-a", "tink-a", false},
 		},
 		"several, out of cluster": {
 			backendNamespaces: []string{"tink-a", "tink-b"},
-			want:              result{"tink-a", "tink-a", []string{"tink-a", "tink-b"}, false},
+			want:              result{"tink-a", "tink-a", false},
 		},
 		"several, explicit values win": {
 			backendNamespaces: []string{"tink-a", "tink-b"}, inCluster: true, podNamespace: "tink-system", explicit: true,
-			want: result{"lease", "discovery", []string{"tink-a", "tink-b"}, true},
+			want: result{"lease", "discovery", true},
 		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			globals := &flag.GlobalConfig{BackendKubeNamespaces: tt.backendNamespaces, EnableCRDMigrations: true}
+			globals := &flag.GlobalConfig{BackendKubeNamespaces: tt.backendNamespaces, EnableCRDMigrations: true, EnableV1alpha1Cleanup: true}
 			ts := &flag.TinkServerConfig{Config: server.NewConfig(server.WithAutoDiscoveryNamespace("default"))}
 			tc := &flag.TinkControllerConfig{Config: controller.NewConfig()}
 			rc := &flag.RufioConfig{Config: rufio.NewConfig()}
@@ -295,12 +293,16 @@ func TestFollowBackendNamespace(t *testing.T) {
 
 			followBackendNamespace(globals, ts, tc, rc, func(string) bool { return tt.explicit }, tt.inCluster, tt.podNamespace)
 
-			got := result{tc.Config.LeaderElectionNamespace, ts.Config.Auto.Discovery.Namespace, tc.Config.Namespaces, globals.EnableCRDMigrations}
+			got := result{tc.Config.LeaderElectionNamespace, ts.Config.Auto.Discovery.Namespace, globals.EnableCRDMigrations}
 			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(result{})); diff != "" {
 				t.Fatalf("Tink Controller and globals (-want +got):\n%s", diff)
 			}
-			if rc.Config.LeaderElectionNamespace != got.lease || !slices.Equal(rc.Config.Namespaces, got.cache) {
-				t.Fatalf("rufio lease %q, cache %q, want %q, %q", rc.Config.LeaderElectionNamespace, rc.Config.Namespaces, got.lease, got.cache)
+			// Neither is for a namespaced credential: both write cluster-scoped CRDs.
+			if globals.EnableV1alpha1Cleanup != got.crdMigrations {
+				t.Errorf("the cleanup of v1alpha1 is %t, want it to follow the CRD migrations (%t)", globals.EnableV1alpha1Cleanup, got.crdMigrations)
+			}
+			if rc.Config.LeaderElectionNamespace != got.lease {
+				t.Fatalf("rufio lease %q, want %q", rc.Config.LeaderElectionNamespace, got.lease)
 			}
 		})
 	}

@@ -41,6 +41,27 @@ func TestVersionHelp(t *testing.T) {
 	}
 }
 
+// TestCleanupIsOnByDefault: Tinkerbell takes v1alpha1 out of a cluster unless it is told not to.
+func TestCleanupIsOnByDefault(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stdout bytes.Buffer
+	err := executeWithOutput(ctx, cancel, []string{"--help"}, &stdout)
+	if err == nil {
+		t.Fatal("executeWithOutput() error = nil, want help output")
+	}
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		if strings.Contains(line, "--enable-v1alpha1-cleanup ") {
+			if !strings.HasSuffix(strings.TrimSpace(line), "(default: true)") {
+				t.Errorf("--enable-v1alpha1-cleanup is not on by default: %s", line)
+			}
+			return
+		}
+	}
+	t.Errorf("the help does not have --enable-v1alpha1-cleanup:\n%s", err)
+}
+
 func TestNormalizeURLPrefix(t *testing.T) {
 	tests := []struct {
 		name  string

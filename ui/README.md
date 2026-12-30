@@ -29,9 +29,12 @@ ui/
 │   ├── auth.go          # Authentication middleware
 │   ├── bmc.go           # BMC resource handlers
 │   ├── hardware.go      # Hardware resource handlers
+│   ├── job_view.go      # Job targets and operations as page data
 │   ├── kube.go          # Kubernetes client helpers
 │   ├── pagination.go    # Pagination utilities
+│   ├── policies.go      # Policy resource handlers
 │   ├── search.go        # Global search handler
+│   ├── tasks.go         # Task resource handlers
 │   ├── templates.go     # Template resource handlers
 │   └── workflows.go     # Workflow resource handlers
 ├── templates/           # Templ template files

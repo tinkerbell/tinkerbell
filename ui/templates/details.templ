@@ -1034,12 +1034,6 @@ templ WorkflowDetailContent(wf WorkflowDetail, baseURL string) {
 		<div class="overflow-x-auto">
 			<table class="min-w-full">
 				<tbody>
-				if wf.TemplateRef != "" {
-					<tr class="border-b border-gray-100 dark:border-darkBorder">
-						<td class="py-3 pr-4 text-sm font-medium text-gray-500 dark:text-gray-400 w-1/4 align-top">Template</td>
-						<td class="py-3 text-sm"><a href={ templ.SafeURL(baseURL + "/templates/" + wf.Namespace + "/" + wf.TemplateRef) } class="text-tink-teal-600 hover:text-tink-teal-700 dark:text-tink-teal-400 dark:hover:text-tink-teal-300 hover:underline">{ wf.TemplateRef }</a></td>
-					</tr>
-				}
 				if wf.State != "" {
 					<tr class="border-b border-gray-100 dark:border-darkBorder">
 						<td class="py-3 pr-4 text-sm font-medium text-gray-500 dark:text-gray-400 w-1/4 align-top">State</td>
@@ -1070,21 +1064,22 @@ templ WorkflowDetailContent(wf WorkflowDetail, baseURL string) {
 						<td class="py-3 text-sm text-gray-900 dark:text-white">{ wf.Agent }</td>
 					</tr>
 				}
-				if wf.HardwareRef != "" {
+				for _, hw := range wf.Hardware {
 					<tr class="border-b border-gray-100 dark:border-darkBorder">
 						<td class="py-3 pr-4 text-sm font-medium text-gray-500 dark:text-gray-400 w-1/4 align-top">Hardware</td>
-						<td class="py-3 text-sm"><a href={ templ.SafeURL(baseURL + "/hardware/" + wf.Namespace + "/" + wf.HardwareRef) } class="text-tink-teal-600 hover:text-tink-teal-700 dark:text-tink-teal-400 dark:hover:text-tink-teal-300 hover:underline">{ wf.HardwareRef }</a></td>
+						<td class="py-3 text-sm"><a href={ templ.SafeURL(baseURL + "/hardware/" + hw) } class="text-tink-teal-600 hover:text-tink-teal-700 dark:text-tink-teal-400 dark:hover:text-tink-teal-300 hover:underline">{ hw }</a></td>
 					</tr>
 				}
-				if wf.TemplateRendering != "" {
-					<tr class="border-b border-gray-100 dark:border-darkBorder last:border-b-0">
-						<td class="py-3 pr-4 text-sm font-medium text-gray-500 dark:text-gray-400 w-1/4 align-top">Template Rendering</td>
-						<td class="py-3 text-sm text-gray-900 dark:text-white">{ wf.TemplateRendering }</td>
-					</tr>
-					}
 				</tbody>
 			</table>
 		</div>
+	}
+
+	<!-- Tasks -->
+	if len(wf.Tasks) > 0 {
+		@SectionBox("Tasks") {
+			@TaskRefsTable(wf.Tasks, baseURL)
+		}
 	}
 	
 	<!-- Status Section -->
@@ -1103,11 +1098,12 @@ templ WorkflowDetailContent(wf WorkflowDetail, baseURL string) {
 	}
 }
 
-// WorkflowDisabledControl renders the current spec.disabled state of a Workflow.
-// Only an "Enable" action is offered, and the backend endpoint it posts to only
-// ever sets spec.disabled to false: a Workflow left enabled leaves State == ""
-// almost immediately on its own, so a "Disable" action would only ever win a
-// narrow race against the controller and isn't offered.
+// WorkflowDisabledControl renders whether a Workflow is disabled, which it is
+// while it has a tinkerbell.org/disabled annotation with a reason. Only an
+// "Enable" action is offered, and the backend endpoint it posts to only ever
+// removes the annotation: a Workflow left enabled leaves State == "" almost
+// immediately on its own, so a "Disable" action would only ever win a narrow
+// race against the controller and isn't offered.
 //
 // If the user lacks update permission, the Enable button is rendered
 // non-actionable (aria-disabled + tooltip, not the native disabled attribute,
@@ -1222,7 +1218,9 @@ templ BMCJobDetailContent(job BMCJobDetail, baseURL string) {
 	<!-- Job Details -->
 	@SectionBox("Job Details") {
 		@NameValueTable([]InfoRow{
-			{Name: "Machine Reference", Value: job.MachineRef, Link: baseURL + "/bmc/machines/" + job.MachineRef},
+			{Name: "Target", Value: job.Target, Link: baseURL + job.TargetPath, Hide: job.TargetPath == ""},
+			{Name: "Target", Value: job.Target, Hide: job.TargetPath != ""},
+			{Name: "Operations", Value: job.Operations},
 			{Name: "Status", Value: job.Status},
 			{Name: "Completed At", Value: job.CompletedAt},
 		})
@@ -1353,5 +1351,134 @@ templ WorkflowRuleSetDetailContent(rs WorkflowRuleSetDetail, baseURL string) {
 	<!-- Raw YAML -->
 	@SectionBoxCollapsible("Full YAML", false) {
 		@CodeBlockYAMLWithCopy(rs.YAMLData, "ruleset-yaml")
+	}
+}
+
+templ TaskDetailContent(task TaskDetail, baseURL string) {
+	@MainInfoHeader(task.Name, "")
+
+	<!-- Main Info Section -->
+	@SectionBox("Info") {
+		@MetadataTable(task.Name, task.Namespace, task.CreatedAt, task.Labels, task.Annotations)
+	}
+
+	<!-- Task Details -->
+	@SectionBox("Task Details") {
+		@NameValueTable(task.Details)
+	}
+
+	<!-- Actions -->
+	@SectionBox("Actions") {
+		if len(task.Actions) == 0 {
+			<span class="text-sm text-gray-500 dark:text-gray-400 italic">No Actions</span>
+		} else {
+			<div class="overflow-x-auto">
+				<table class="min-w-full">
+					<thead>
+						<tr class="border-b border-gray-200 dark:border-darkBorder">
+							<th class="py-2 pr-4 text-left text-sm font-medium text-gray-500 dark:text-gray-400">#</th>
+							<th class="py-2 pr-4 text-left text-sm font-medium text-gray-500 dark:text-gray-400">Name</th>
+							<th class="py-2 pr-4 text-left text-sm font-medium text-gray-500 dark:text-gray-400">Image</th>
+							<th class="py-2 pr-4 text-left text-sm font-medium text-gray-500 dark:text-gray-400">Command</th>
+							<th class="py-2 pr-4 text-left text-sm font-medium text-gray-500 dark:text-gray-400">Timeout</th>
+							<th class="py-2 text-left text-sm font-medium text-gray-500 dark:text-gray-400">Details</th>
+						</tr>
+					</thead>
+					<tbody>
+						for i, a := range task.Actions {
+							<tr class="border-b border-gray-100 dark:border-darkBorder last:border-b-0 align-top">
+								<td class="py-2 pr-4 text-sm text-gray-500 dark:text-gray-400">{ strconv.Itoa(i + 1) }</td>
+								<td class="py-2 pr-4 text-sm font-medium text-gray-900 dark:text-white whitespace-nowrap">{ a.Name }</td>
+								<td class="py-2 pr-4 text-sm font-mono text-gray-700 dark:text-gray-300 break-all">{ a.Image }</td>
+								<td class="py-2 pr-4 text-sm font-mono text-gray-700 dark:text-gray-300 break-all">{ a.Command }</td>
+								<td class="py-2 pr-4 text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">{ a.Timeout }</td>
+								<td class="py-2 text-xs font-mono text-gray-600 dark:text-gray-400 break-all">
+									for _, line := range a.Details {
+										<div>{ line }</div>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+
+	if HasValues(task.Env) || HasValues(task.Vars) || HasValues(task.References) {
+		@SectionBox("Environment and Variables") {
+			<div class="grid gap-x-6 md:grid-cols-2">
+				@SubsectionRows("Environment", task.Env)
+				@SubsectionRows("Vars", task.Vars)
+				@SubsectionRows("References", task.References)
+			</div>
+		}
+	}
+
+	<!-- Spec Section -->
+	@SectionBoxCollapsible("Spec", false) {
+		@CodeBlockYAML(task.SpecYAML)
+	}
+
+	<!-- Raw YAML -->
+	@SectionBoxCollapsible("Full YAML", false) {
+		@CodeBlockYAMLWithCopy(task.YAML, "task-yaml")
+	}
+}
+
+templ PolicyDetailContent(policy PolicyDetail, baseURL string) {
+	@MainInfoHeader(policy.Name, "")
+
+	<!-- Main Info Section -->
+	@SectionBox("Info") {
+		@MetadataTable(policy.Name, policy.Namespace, policy.CreatedAt, policy.Labels, policy.Annotations)
+	}
+
+	<!-- Policy Details -->
+	@SectionBox("Policy Details") {
+		@NameValueTable(policy.Details)
+	}
+
+	<!-- Workflow Auto-Creation Rules -->
+	for i, rule := range policy.Rules {
+		@SectionBox(policyRuleTitle(i, rule)) {
+			<div class="space-y-4">
+				<div>
+					<h4 class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">Matches any of</h4>
+					if len(rule.Patterns) == 0 {
+						<span class="text-sm text-gray-500 dark:text-gray-400 italic">No patterns</span>
+					}
+					<div class="space-y-2">
+						for _, pattern := range rule.Patterns {
+							<pre class="p-3 bg-gray-50 dark:bg-darkBg rounded-md border border-gray-200 dark:border-darkBorder text-sm font-mono text-gray-900 dark:text-white whitespace-pre-wrap break-all">{ pattern }</pre>
+						}
+					</div>
+				</div>
+				@SubsectionRows("Workflow", rule.Config)
+				if len(rule.Tasks) > 0 {
+					<div>
+						<h4 class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">Tasks</h4>
+						@TaskRefsTable(rule.Tasks, baseURL)
+					</div>
+				}
+			</div>
+		}
+	}
+
+	<!-- Reference Access -->
+	if policy.ReferenceAccessYAML != "" {
+		@SectionBoxCollapsible("Reference Access", true) {
+			@CodeBlockYAML(policy.ReferenceAccessYAML)
+		}
+	}
+
+	<!-- Spec Section -->
+	@SectionBoxCollapsible("Spec", false) {
+		@CodeBlockYAML(policy.SpecYAML)
+	}
+
+	<!-- Raw YAML -->
+	@SectionBoxCollapsible("Full YAML", false) {
+		@CodeBlockYAMLWithCopy(policy.YAML, "policy-yaml")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -12,6 +13,7 @@ import (
 	apiv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	v1 "k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,6 +39,8 @@ type Tinkerbell struct {
 	Client     clientset.Interface
 	Logger     logr.Logger
 	restConfig *rest.Config
+	// cleanup leaves out the CRDs that the Cleanup deletes, unless the cluster has them.
+	cleanup bool
 }
 
 const (
@@ -91,6 +95,15 @@ func WithLogger(logger logr.Logger) ConfigOption {
 	}
 }
 
+// WithCleanup is for a cluster whose deprecated API version is cleaned up (see Cleanup): a CRD of a
+// kind only that version has is not installed. One the cluster has is still updated, as long as it is
+// there.
+func WithCleanup() ConfigOption {
+	return func(t *Tinkerbell) {
+		t.cleanup = true
+	}
+}
+
 // logrWarningHandler adapts a logr.Logger to the rest.WarningHandler interface.
 type logrWarningHandler struct {
 	logger logr.Logger
@@ -101,10 +114,14 @@ func (h logrWarningHandler) HandleWarningHeader(code int, agent string, text str
 }
 
 // NewTinkerbell returns a struct with a CRD client and the CRDs.
-// If no CRDs are provided, it will use the default (TinkerbellDefaults) CRDs.
+// If no CRDs are provided, it will use the CRDs of every API version (see Merge).
 func NewTinkerbell(opts ...ConfigOption) (Tinkerbell, error) {
+	crds, err := Merge(TinkerbellDefaults, TinkerbellV1Alpha2)
+	if err != nil {
+		return Tinkerbell{}, fmt.Errorf("failed to merge the CRDs of the API versions: %w", err)
+	}
 	tbell := Tinkerbell{
-		CRDs: TinkerbellDefaults,
+		CRDs: crds,
 	}
 	for _, opt := range opts {
 		opt(&tbell)
@@ -130,6 +147,13 @@ func NewTinkerbell(opts ...ConfigOption) (Tinkerbell, error) {
 }
 
 func (t Tinkerbell) MigrateAndReady(ctx context.Context) error {
+	if t.cleanup {
+		installed, err := t.withoutRemoved(ctx)
+		if err != nil {
+			return err
+		}
+		t.CRDs = installed
+	}
 	if err := t.Migrate(ctx); err != nil {
 		return err
 	}
@@ -137,7 +161,28 @@ func (t Tinkerbell) MigrateAndReady(ctx context.Context) error {
 	return t.Ready(ctx)
 }
 
-// Migrate applies the CRDs to the cluster.
+// withoutRemoved returns the CRDs of t without those of the kinds only the deprecated version has
+// that the cluster does not have: they were cleaned up, or it never had them.
+func (t Tinkerbell) withoutRemoved(ctx context.Context) (map[string][]byte, error) {
+	crds := maps.Clone(t.CRDs)
+	only, _ := DeprecatedCRDs()
+	for _, name := range only {
+		if _, ok := crds[name]; !ok {
+			continue
+		}
+		_, err := t.Client.ApiextensionsV1().CustomResourceDefinitions().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			delete(crds, name)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to get CRD %s: %w", name, err)
+		}
+	}
+	return crds, nil
+}
+
+// Migrate applies the CRDs to the cluster, each with its storage version only.
 func (t Tinkerbell) Migrate(ctx context.Context) error {
 	// TODO: should we check for differences in the CRDs? Should we check for the presence of the CRDs?
 	// This function should eventually grow to handle upgrades.
@@ -146,6 +191,9 @@ func (t Tinkerbell) Migrate(ctx context.Context) error {
 		obj := &unstructured.Unstructured{}
 		if _, _, err := decoder.Decode(raw, nil, obj); err != nil {
 			return fmt.Errorf("failed to decode YAML: %w", err)
+		}
+		if err := storageVersionOnly(obj); err != nil {
+			return fmt.Errorf("failed to reduce CRD %s to its storage version: %w", obj.GetName(), err)
 		}
 
 		// Try apply, if that fails, try create. Apply only works if the CRD already exists.

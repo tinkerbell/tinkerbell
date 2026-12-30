@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/logr"
+	tinkv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/ui/templates"
 	"sigs.k8s.io/yaml"
 )
@@ -14,6 +15,26 @@ const (
 	nameSingularHardware = "Hardware"
 	namePluralHardware   = "Hardware"
 )
+
+// hardwareRow converts a Hardware into its list-view representation, showing
+// its first network interface.
+func hardwareRow(hw *tinkv1alpha2.Hardware) templates.Hardware {
+	mac := "N/A"
+	ip := "N/A"
+	if macs := sortedMACs(*hw); len(macs) > 0 {
+		mac = string(macs[0])
+		if addr := ipv4Address(hw.Spec.NetworkInterfaces[macs[0]]); addr != "" {
+			ip = addr
+		}
+	}
+	return templates.Hardware{
+		Name:        hw.Name,
+		Namespace:   hw.Namespace,
+		MAC:         mac,
+		IPv4Address: ip,
+		CreatedAt:   hw.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
+	}
+}
 
 // GetHardwareList fetches and returns paginated hardware data.
 func GetHardwareList(c *gin.Context, log logr.Logger) ([]string, templates.HardwarePageData) {
@@ -50,23 +71,8 @@ func GetHardwareList(c *gin.Context, log logr.Logger) ([]string, templates.Hardw
 		return namespaces, GetPaginatedHardware(hardware, page, itemsPerPage)
 	}
 
-	for _, hw := range hardwareList.Items {
-		mac := "N/A"
-		ip := "N/A"
-		if len(hw.Spec.Interfaces) > 0 && hw.Spec.Interfaces[0].DHCP != nil {
-			mac = hw.Spec.Interfaces[0].DHCP.MAC
-			if hw.Spec.Interfaces[0].DHCP.IP != nil {
-				ip = hw.Spec.Interfaces[0].DHCP.IP.Address
-			}
-		}
-		webHW := templates.Hardware{
-			Name:        hw.Name,
-			Namespace:   hw.Namespace,
-			MAC:         mac,
-			IPv4Address: ip,
-			CreatedAt:   hw.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
-		}
-		hardware = append(hardware, webHW)
+	for i := range hardwareList.Items {
+		hardware = append(hardware, hardwareRow(&hardwareList.Items[i]))
 	}
 
 	return namespaces, GetPaginatedHardware(hardware, page, itemsPerPage)
@@ -143,25 +149,8 @@ func HandleHardwareData(c *gin.Context, log logr.Logger) {
 	if err != nil {
 		log.V(1).Info("Failed to list "+namePluralHardware, "error", err)
 	} else {
-		for _, hw := range hardwareList.Items {
-			mac := "N/A"
-			ip := "N/A"
-			if len(hw.Spec.Interfaces) > 0 {
-				if hw.Spec.Interfaces[0].DHCP != nil {
-					mac = hw.Spec.Interfaces[0].DHCP.MAC
-					if hw.Spec.Interfaces[0].DHCP.IP != nil {
-						ip = hw.Spec.Interfaces[0].DHCP.IP.Address
-					}
-				}
-			}
-			webHW := templates.Hardware{
-				Name:        hw.Name,
-				Namespace:   hw.Namespace,
-				MAC:         mac,
-				IPv4Address: ip,
-				CreatedAt:   hw.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
-			}
-			hardware = append(hardware, webHW)
+		for i := range hardwareList.Items {
+			hardware = append(hardware, hardwareRow(&hardwareList.Items[i]))
 		}
 	}
 
@@ -239,7 +228,6 @@ func HandleHardwareDetail(c *gin.Context, log logr.Logger) {
 		Name:            hw.Name,
 		Namespace:       hw.Namespace,
 		Interfaces:      GetHardwareInterfaces(*hw),
-		Status:          GetHardwareStatus(*hw),
 		CreatedAt:       hw.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
 		Labels:          hw.Labels,
 		Annotations:     hw.Annotations,

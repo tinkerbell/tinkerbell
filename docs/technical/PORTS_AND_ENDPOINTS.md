@@ -13,6 +13,7 @@ variables.
 |------|----------|---------|-------------|-----------------|
 | **7080** | TCP (HTTP) | Consolidated HTTP server | All HTTP endpoints listed below | Always on |
 | **7443** | TCP (HTTPS) | Consolidated HTTPS server | Same routes as HTTP; enabled when TLS cert/key are provided | `--tls-cert-file` / `--tls-key-file` |
+| **9443** | TCP (HTTPS) | CRD conversion webhook | The API server calls `/convert` to serve `v1alpha1` Hardware, Workflows and Jobs; served only when `--webhook-cert-path` is set | `--webhook-cert-path=""` |
 | **42113** | TCP (gRPC) | Tink Server | Workflow service for tink-agent | `--enable-tink-server=false` |
 | **67** | UDP | Smee DHCP | PXE boot: offers next-server, iPXE script URL, and IP configuration | `--enable-smee=false` |
 | **547** | UDP | Smee DHCPv6 | IPv6 netboot: DHCPv6 stateless data, boot file URL, reservation, and derived address support | `--dhcp-enabled-v6=false` |

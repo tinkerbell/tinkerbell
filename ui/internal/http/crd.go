@@ -24,15 +24,18 @@ const (
 	schemaTypeArrayString = "array[string]"
 )
 
-// kindToRoute maps CRD kinds to their web UI routes.
+// kindToRoute maps CRD kinds, as "group/kind", to their web UI routes. Task
+// names a different kind in each group.
 var kindToRoute = map[string]string{
-	nameSingularHardware: "/hardware",
-	nameSingularWorkflow: "/workflows",
-	nameSingularTemplate: "/templates",
-	"WorkflowRuleSet":    "/workflows/rulesets",
-	"Job":                "/bmc/jobs",
-	"Machine":            "/bmc/machines",
-	"Task":               "/bmc/tasks",
+	groupTinkerbell + "/" + nameSingularHardware: "/hardware",
+	groupTinkerbell + "/" + nameSingularWorkflow: "/workflows",
+	groupTinkerbell + "/" + nameSingularTinkTask: "/tasks",
+	groupTinkerbell + "/" + nameSingularPolicy:   "/policies",
+	groupTinkerbell + "/" + nameSingularTemplate: "/templates",
+	groupTinkerbell + "/WorkflowRuleSet":         "/workflows/rulesets",
+	groupBMC + "/Job":                            "/bmc/jobs",
+	groupBMC + "/Machine":                        "/bmc/machines",
+	groupBMC + "/Task":                           "/bmc/tasks",
 }
 
 // kindDescriptions provides meaningful descriptions for each CRD kind, keyed by "version/kind".
@@ -160,7 +163,7 @@ func parseSingleCRD(rawYAML []byte) *templates.CRDInfo {
 		statusFields = extractFields(statusProp, getRequiredSet(statusProp.Required), kind)
 	}
 
-	route := kindToRoute[kind]
+	route := kindToRoute[crdDef.Spec.Group+"/"+kind]
 
 	return &templates.CRDInfo{
 		Kind:         kind,

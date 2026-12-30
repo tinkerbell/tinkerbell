@@ -1,0 +1,23 @@
+suite: shared controller manager
+set:
+  trustedProxies: [127.0.0.1/24]
+  publicIP: 1.1.1.1
+  artifactsFileServer: http://2.2.2.2
+release:
+  namespace: tink
+tests:
+  - it: runs the controllers in one manager by default
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_SHARED_MANAGER, value: "true"}
+
+  - it: gives the Tink Controller and Rufio a manager each when asked
+    template: templates/deployment.yaml
+    set:
+      deployment.envs.globals.enableSharedManager: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "tinkerbell")].env
+          content: {name: TINKERBELL_ENABLE_SHARED_MANAGER, value: "false"}

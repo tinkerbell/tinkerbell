@@ -14,6 +14,29 @@ func HasTemplates(doc any, opts ...Option) bool {
 	return len(leaves) > 0
 }
 
+// Check reports what keeps Value from rendering doc whatever the data: it returns a
+// *FieldError for the first templated string value that does not parse, and an
+// error that is ErrReferenceCycle if fields reference each other in a cycle. It
+// selects, parses and orders the fields as Value does, with the same options, and
+// executes nothing. doc is not modified.
+func Check(doc any, opts ...Option) error {
+	cfg := defaults()
+	for _, o := range opts {
+		o(&cfg)
+	}
+
+	var leaves []*leaf
+	collectLeaves(doc, "", nil, func(any) {}, &cfg, &leaves)
+	for _, l := range leaves {
+		if err := l.parse(&cfg); err != nil {
+			return err
+		}
+	}
+	buildDeps(leaves)
+	_, err := topoSort(leaves)
+	return err
+}
+
 // Value renders, in place, the templated string values of doc, a
 // document decoded into map[string]any, []any and scalars, and returns it.
 //

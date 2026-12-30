@@ -146,6 +146,12 @@ linters:
         text: "var-naming: avoid package names that conflict with Go standard library package names"
         path: (smee|tootles)/internal/http/
       - linters:
+          # conversion-gen calls the hand-written conversion functions by the names it gives the ones it generates:
+          # Convert_<version>_<Type>_To_<version>_<Type>.
+          - revive
+        text: "var-naming: don't use underscores in Go names; func Convert_"
+        path: api/v1alpha1/(tinkerbell|bmc)/(.+_)?conversion\.go
+      - linters:
           - goconst
         path: smee/internal/metric/metric.go
       - linters:

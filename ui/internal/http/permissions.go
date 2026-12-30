@@ -22,6 +22,8 @@ var TinkerbellResources = []TinkerbellResource{
 	{resourceHardware, groupTinkerbell},
 	{"templates", groupTinkerbell},
 	{resourceWorkflows, groupTinkerbell},
+	{resourceTasks, groupTinkerbell},
+	{"policies", groupTinkerbell},
 	{"workflowrulesets", groupTinkerbell},
 	{"machines", groupBMC},
 	{"jobs", groupBMC},

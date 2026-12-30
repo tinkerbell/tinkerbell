@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
@@ -17,10 +18,48 @@ type Hardware struct {
 	// DHCP holds the DHCP headers and options to be set in a DHCP handler response.
 	// This is the API between a DHCP handler and a backend.
 	DHCP *DHCP
+	// DHCPv6 holds the data to be set in a DHCPv6 handler response: the
+	// interface's ipam.ipv6 and dhcp.ipv6. An interface without ipam.ipv6 is
+	// served the name servers, NTP servers and search domains of its ipam.ipv4.
+	DHCPv6 *DHCP
 	// Netboot holds info used in netbooting a client.
 	Netboot *Netboot
 	// Isoboot holds info used in booting a client using an ISO image.
 	Isoboot *Isoboot
+}
+
+// Addressing returns the interface's IP configuration for uses that take one,
+// such as a static IP kernel argument: the IPv4 configuration, or the IPv6
+// configuration when the interface has an IPv6 address and no IPv4 address.
+//
+// Its name servers and NTP servers are those of both families, the ones of the
+// returned configuration first: those uses take one list, and v1alpha2 holds
+// one per family.
+func (h Hardware) Addressing() *DHCP {
+	primary, other := h.DHCP, h.DHCPv6
+	if (primary == nil || !primary.IPAddress.IsValid()) && other != nil && other.IPAddress.IsValid() {
+		primary, other = other, primary
+	}
+	if primary == nil || other == nil {
+		return primary
+	}
+	d := *primary
+	d.NameServers = appendNew(d.NameServers, other.NameServers)
+	d.NTPServers = appendNew(d.NTPServers, other.NTPServers)
+
+	return &d
+}
+
+// appendNew returns list followed by the addresses of more that it lacks.
+func appendNew(list, more []net.IP) []net.IP {
+	out := slices.Clone(list)
+	for _, ip := range more {
+		if !slices.ContainsFunc(out, ip.Equal) {
+			out = append(out, ip)
+		}
+	}
+
+	return out
 }
 
 // DHCP holds the DHCP headers and options to be set in a DHCP handler response.
@@ -43,6 +82,12 @@ type DHCP struct {
 	DomainSearch          []string         // DHCP option 119.
 	ClasslessStaticRoutes dhcpv4.Routes    // DHCP option 121 - RFC 3442.
 	Disabled              bool             // If true, no DHCP response should be sent.
+	// PreferredLifetime is the DHCPv6 IA address preferred lifetime, in seconds.
+	// 0 derives it from the valid lifetime.
+	PreferredLifetime uint32
+	// InformationRefreshTime is DHCPv6 option 32, in seconds. 0 uses the
+	// server's.
+	InformationRefreshTime uint32
 }
 
 // Netboot holds info used in netbooting a client.
@@ -56,6 +101,11 @@ type Netboot struct {
 	OSIE          OSIE
 	PXELINUX      PXELINUX
 	RPI           RPI
+
+	// BootFileURL is DHCPv6 option 59. It overrides the boot file Smee chooses.
+	BootFileURL string
+	// BootFileParams is DHCPv6 option 60, served with BootFileURL.
+	BootFileParams []string
 }
 
 // Isoboot holds info used in booting a client using an ISO image.
@@ -79,7 +129,16 @@ type RPI struct {
 }
 
 // OSIE or OS Installation Environment is the data about where the OSIE parts are located.
+//
+// The kernel and initrd are located by KernelURL and InitrdURL, the Hardware's
+// spec.osie, or, for Hardware created through v1alpha1, by BaseURL, Kernel
+// and Initrd as v1alpha1 held them. Only one of the two forms is set.
 type OSIE struct {
+	// KernelURL is the URL of the kernel: absolute, or a reference relative to
+	// the default OSIE URL. ${arch} in it is the client's architecture.
+	KernelURL string
+	// InitrdURL is KernelURL for the initrd.
+	InitrdURL string
 	// BaseURL is the URL where the OSIE parts are located.
 	BaseURL *url.URL
 	// Kernel is the name of the kernel file.

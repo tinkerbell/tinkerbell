@@ -19,7 +19,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/go-logr/logr"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	"github.com/tinkerbell/tinkerbell/smee/internal/bootstrap"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
@@ -34,7 +34,7 @@ const (
 
 // BackendReader is the interface for getting data from a backend.
 type BackendReader interface {
-	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error)
+	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error)
 }
 
 // Handler is a struct that contains the necessary fields to patch an ISO file with
@@ -376,7 +376,7 @@ func (h *Handler) roundTripWithRedirectCount(req *http.Request, redirectCount in
 	tu := req.URL.String()
 	// The parts of a multipart range response are separated by boundaries, so
 	// its bytes are not one run of the ISO the slot can be placed in.
-	if spec, ok := req.Context().Value(hardwareCtxKey{}).(*tinkerbell.Hardware); ok && !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "multipart/") {
+	if spec, ok := req.Context().Value(hardwareCtxKey{}).(*v1alpha2.Hardware); ok && !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "multipart/") {
 		// The body is copied with the response request's context.
 		resp.Request = req.WithContext(withSlot(req.Context(), &slot{archive: archiveFor(spec)}))
 	}
@@ -403,7 +403,7 @@ type hardwareCtxKey struct{}
 
 // withBootstrap prepares req, when bootstrap is enabled, for the bootstrap
 // slot to be placed in the final response, once redirects are followed.
-func (h *Handler) withBootstrap(req *http.Request, spec *tinkerbell.Hardware) *http.Request {
+func (h *Handler) withBootstrap(req *http.Request, spec *v1alpha2.Hardware) *http.Request {
 	if !h.BootstrapEnabled {
 		return req
 	}
@@ -414,7 +414,7 @@ func (h *Handler) withBootstrap(req *http.Request, spec *tinkerbell.Hardware) *h
 
 // archiveFor returns a function that builds spec's bootstrap archive, so that
 // it is only built for a response that holds the slot.
-func archiveFor(spec *tinkerbell.Hardware) func() ([]byte, error) {
+func archiveFor(spec *v1alpha2.Hardware) func() ([]byte, error) {
 	return func() ([]byte, error) {
 		files, err := bootstrap.Files(spec)
 		if err != nil {
@@ -453,7 +453,7 @@ func getMAC(urlPath string) (net.HardwareAddr, error) {
 	return hw, nil
 }
 
-func (h *Handler) getFacility(ctx context.Context, mac net.HardwareAddr, br BackendReader) (string, dhcp.Hardware, *tinkerbell.Hardware, error) {
+func (h *Handler) getFacility(ctx context.Context, mac net.HardwareAddr, br BackendReader) (string, dhcp.Hardware, *v1alpha2.Hardware, error) {
 	if br == nil {
 		return "", dhcp.Hardware{}, nil, errors.New("backend is nil")
 	}
@@ -467,7 +467,7 @@ func (h *Handler) getFacility(ctx context.Context, mac net.HardwareAddr, br Back
 		return "", dhcp.Hardware{}, nil, fmt.Errorf("failed to convert hardware data: %w", err)
 	}
 
-	return hw.Netboot.Facility, dhcp.Hardware{DHCP: hw.DHCP, Isoboot: hw.Isoboot}, spec, nil
+	return hw.Netboot.Facility, dhcp.Hardware{DHCP: hw.Addressing(), Isoboot: hw.Isoboot}, spec, nil
 }
 
 func randomPercentage(precision int64) float64 {

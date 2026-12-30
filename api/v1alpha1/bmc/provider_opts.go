@@ -7,6 +7,8 @@ import (
 )
 
 // RedfishOptions contains the redfish provider specific options.
+//
+// +k8s:conversion-gen=false
 type RedfishOptions struct {
 	// Port that redfish will use for calls.
 	// +optional
@@ -56,6 +58,8 @@ type HMACAlgorithm string
 type HMACSecrets map[HMACAlgorithm][]corev1.SecretReference
 
 // RPCOptions defines the configurable options to use when sending rpc notifications.
+//
+// +k8s:conversion-gen=false
 type RPCOptions struct {
 	// ConsumerURL is the URL where an rpc consumer/listener is running
 	// and to which we will send and receive all notifications.
@@ -87,6 +91,8 @@ type HomeAssistantOptions struct {
 }
 
 // RequestOpts are the options used when creating an HTTP request.
+//
+// +k8s:conversion-gen=false
 type RequestOpts struct {
 	// HTTPContentType is the content type to use for the rpc request notification.
 	// +optional
@@ -106,6 +112,8 @@ type RequestOpts struct {
 }
 
 // SignatureOpts are the options used for adding an HMAC signature to an HTTP request.
+//
+// +k8s:conversion-gen=false
 type SignatureOpts struct {
 	// HeaderName is the header name that should contain the signature(s). Example: X-BMCLIB-Signature
 	// +optional
@@ -122,6 +130,8 @@ type SignatureOpts struct {
 }
 
 // HMACOpts are the options used to create an HMAC signature.
+//
+// +k8s:conversion-gen=false
 type HMACOpts struct {
 	// PrefixSigDisabled determines whether the algorithm will be prefixed to the signature. Example: sha256=abc123
 	// +optional

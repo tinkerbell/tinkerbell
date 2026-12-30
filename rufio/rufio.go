@@ -22,17 +22,16 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
-	"k8s.io/client-go/rest"
+	"k8s.io/apimachinery/pkg/runtime"
 	controllerruntime "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 )
 
 type Config struct {
-	// Namespaces are the namespaces to watch. Empty means all namespaces.
-	Namespaces                []string
-	Client                    *rest.Config
-	EnableLeaderElection      bool
+	// EnableLeaderElection makes the Rufio controllers wait until the manager they are registered
+	// with is elected leader.
+	EnableLeaderElection bool
+	// LeaderElectionNamespace is the namespace of the manager's leader election Lease.
 	LeaderElectionNamespace   string
 	BMCConnectTimeout         time.Duration
 	PowerCheckInterval        time.Duration
@@ -42,18 +41,6 @@ type Config struct {
 }
 
 type Option func(*Config)
-
-func WithNamespaces(namespaces ...string) Option {
-	return func(c *Config) {
-		c.Namespaces = namespaces
-	}
-}
-
-func WithClient(client *rest.Config) Option {
-	return func(c *Config) {
-		c.Client = client
-	}
-}
 
 func WithEnableLeaderElection(enableLeaderElection bool) Option {
 	return func(c *Config) {
@@ -108,28 +95,31 @@ func NewConfig(opts ...Option) *Config {
 	return defaults
 }
 
-func (c *Config) Start(ctx context.Context, log logr.Logger) error {
-	options := controllerruntime.Options{
+// AddToScheme adds the types the Rufio controllers read and write to s.
+func AddToScheme(s *runtime.Scheme) error {
+	return controller.AddToScheme(s)
+}
+
+// ConfigureManager changes the options of a manager to what the Rufio controllers need of it, before
+// the manager is created: its client reads ConfigMaps from the API server, not from a cache.
+func ConfigureManager(opts *controllerruntime.Options) {
+	controller.DisableConfigMapCache(opts)
+}
+
+// SetupWithManager registers the Rufio controllers with mgr, a manager whose scheme went through
+// AddToScheme and whose options through ConfigureManager. The manager is the one the other controllers
+// of Tinkerbell are registered with: it is the caller's to start, and its cache and its leader election
+// are shared.
+//
+// Rufio therefore does not decide whether a leader is elected. It decides whether its controllers wait
+// for one: with EnableLeaderElection they run in the replica that leads, and without it in every
+// replica. log is the logger of the controllers.
+func (c *Config) SetupWithManager(ctx context.Context, mgr controllerruntime.Manager, log logr.Logger) error {
+	opts := ctrlcontroller.Options{
+		MaxConcurrentReconciles: c.MaxConcurrentReconciles,
+		NeedLeaderElection:      &c.EnableLeaderElection,
 		Logger:                  log,
-		LeaderElection:          c.EnableLeaderElection,
-		LeaderElectionID:        "e74dec1a.bmc.tinkerbell.org",
-		LeaderElectionNamespace: c.LeaderElectionNamespace,
-		Metrics: server.Options{
-			BindAddress: "0",
-		},
-		HealthProbeBindAddress: "0",
-	}
-	if len(c.Namespaces) > 0 {
-		options.Cache = cache.Options{DefaultNamespaces: make(map[string]cache.Config, len(c.Namespaces))}
-		for _, ns := range c.Namespaces {
-			options.Cache.DefaultNamespaces[ns] = cache.Config{}
-		}
 	}
 
-	mgr, err := controller.NewManager(c.Client, options, c.BMCConnectTimeout, c.PowerCheckInterval, c.InventoryRefreshInterval, c.EnableInventoryCollection, c.MaxConcurrentReconciles)
-	if err != nil {
-		return err
-	}
-
-	return mgr.Start(ctx)
+	return controller.SetupWithManager(ctx, mgr, c.BMCConnectTimeout, c.PowerCheckInterval, c.InventoryRefreshInterval, c.EnableInventoryCollection, opts)
 }

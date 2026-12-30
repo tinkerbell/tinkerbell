@@ -38,8 +38,14 @@ type GlobalConfig struct {
 	EnableSecondStar      bool
 	EnableUI              bool
 	EnableCRDMigrations   bool
+	// EnableSharedManager runs all controllers in one controller manager. Without it the Tink
+	// controller and Rufio each have a manager of their own.
+	EnableSharedManager bool
+	// EnableV1alpha1Cleanup takes v1alpha1 out of the CRDs of the cluster once nothing of it is left.
+	EnableV1alpha1Cleanup bool
 	EmbeddedGlobalConfig  EmbeddedGlobalConfig
 	BackendKubeOptions    BackendKubeOptions
+	Webhook               WebhookConfig
 	TLS                   TLSConfig
 	PrintVersion          bool
 }
@@ -56,6 +62,13 @@ type BackendKubeOptions struct {
 	HardwareReferenceAllowListRules []string
 	HardwareReferenceDenyListRules  []string
 	Rendering                       bool
+}
+
+// WebhookConfig configures the server of the webhooks of the Tinkerbell API: the CRD conversion and the
+// validation of its objects.
+type WebhookConfig struct {
+	CertPath string
+	Port     int
 }
 
 type TLSConfig struct {
@@ -102,11 +115,15 @@ func RegisterGlobal(fs *Set, gc *GlobalConfig) {
 	fs.Register(EnableSecondStar, ffval.NewValueDefault(&gc.EnableSecondStar, gc.EnableSecondStar))
 	fs.Register(EnableUI, ffval.NewValueDefault(&gc.EnableUI, gc.EnableUI))
 	fs.Register(EnableCRDMigrations, ffval.NewValueDefault(&gc.EnableCRDMigrations, gc.EnableCRDMigrations))
+	fs.Register(EnableSharedManager, ffval.NewValueDefault(&gc.EnableSharedManager, gc.EnableSharedManager))
+	fs.Register(EnableV1alpha1Cleanup, ffval.NewValueDefault(&gc.EnableV1alpha1Cleanup, gc.EnableV1alpha1Cleanup))
 	fs.Register(LogLevelConfig, ffval.NewValueDefault(&gc.LogLevel, gc.LogLevel))
 	fs.Register(OTELEndpoint, ffval.NewValueDefault(&gc.OTELEndpoint, gc.OTELEndpoint))
 	fs.Register(OTELInsecure, ffval.NewValueDefault(&gc.OTELInsecure, gc.OTELInsecure))
 	fs.RegisterFamily(PublicIP, V4, &ntip.Addr{Addr: &gc.PublicIP})
 	fs.RegisterFamily(PublicIP, V6, &ntip.Addr{Addr: &gc.PublicIPv6})
+	fs.Register(WebhookCertPath, ffval.NewValueDefault(&gc.Webhook.CertPath, gc.Webhook.CertPath))
+	fs.Register(WebhookPort, ffval.NewValueDefault(&gc.Webhook.Port, gc.Webhook.Port))
 	fs.Register(TLSCertFile, ffval.NewValueDefault(&gc.TLS.CertFile, gc.TLS.CertFile))
 	fs.Register(TLSKeyFile, ffval.NewValueDefault(&gc.TLS.KeyFile, gc.TLS.KeyFile))
 	fs.Register(DisableHTTPToHTTPSRedirect, ffval.NewValueDefault(&gc.TLS.DisableHTTPToHTTPSRedirect, gc.TLS.DisableHTTPToHTTPSRedirect))
@@ -269,9 +286,33 @@ var EnableCRDMigrations = Config{
 	Usage: "create CRDs in the cluster; defaults to false when the backend namespace is set",
 }
 
+var EnableV1alpha1Cleanup = Config{
+	Name: "enable-v1alpha1-cleanup",
+	Usage: "[kube] take the deprecated v1alpha1 API out of the cluster once nothing of it is left: delete the CRDs of the kinds only v1alpha1 has " +
+		"(Template, WorkflowRuleSet, bmc Machine, bmc Task) when none of them has an object, and then stop serving v1alpha1 of Hardware, Workflow and bmc Job; " +
+		"defaults to false when the backend namespace is set",
+}
+
+var EnableSharedManager = Config{
+	Name: "enable-shared-manager",
+	Usage: "[kube] run the Tink controller, Rufio and the CRD conversion webhook in one controller manager, " +
+		"with one cache, one client and one leader election; when false, the Tink controller and Rufio each have a manager " +
+		"and a leader election of their own, and the webhook has a third, which elects no leader",
+}
+
 var BindAddr = Config{
 	Name:  "bind-address",
 	Usage: "default address to which to bind shared services",
+}
+
+var WebhookCertPath = Config{
+	Name:  "webhook-cert-path",
+	Usage: "[webhook] directory with the tls.crt and tls.key of the webhooks of the Tinkerbell API: the CRD conversion webhook, which the API server calls to serve v1alpha1 objects, and the validation of Hardware, Workflows, Tasks and Policies; they are not served when empty",
+}
+
+var WebhookPort = Config{
+	Name:  "webhook-port",
+	Usage: "[webhook] port for the webhooks of the Tinkerbell API",
 }
 
 // TLS flags

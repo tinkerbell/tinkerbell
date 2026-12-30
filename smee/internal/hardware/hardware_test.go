@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
+	"github.com/tinkerbell/tinkerbell/smee/internal/paritytest"
 )
 
 type mockBackend struct {
@@ -16,7 +18,7 @@ type mockBackend struct {
 	err error
 }
 
-func (m *mockBackend) FilterHardware(_ context.Context, _ data.HardwareFilter) (*tinkerbell.Hardware, error) {
+func (m *mockBackend) filterV1Alpha1(_ context.Context, _ data.HardwareFilter) (*tinkerbell.Hardware, error) {
 	return m.hw, m.err
 }
 
@@ -73,10 +75,10 @@ func TestGetByMac(t *testing.T) {
 		},
 		"success populates PXELINUX, RPI and OSIE.KernelParams": {
 			backend: &mockBackend{
-				hw: validHardware(mac.String(), "192.168.1.100", true, "default linux kernel append", "abc123", []string{"console=tty1", "rw"}),
+				hw: validHardware(mac.String(), "192.168.1.100", true, "default linux kernel append", "abc12345", []string{"console=tty1", "rw"}),
 			},
 			wantConfig:       "default linux kernel append",
-			wantRPiSerial:    "abc123",
+			wantRPiSerial:    "abc12345",
 			wantKernelParams: []string{"console=tty1", "rw"},
 		},
 	}
@@ -127,10 +129,10 @@ func TestGetByIP(t *testing.T) {
 		},
 		"success populates PXELINUX, RPI and OSIE.KernelParams": {
 			backend: &mockBackend{
-				hw: validHardware("01:02:03:04:05:06", ip.String(), true, "cmdline overrides", "serial42", []string{"quiet"}),
+				hw: validHardware("01:02:03:04:05:06", ip.String(), true, "cmdline overrides", "abc42042", []string{"quiet"}),
 			},
 			wantConfig:       "cmdline overrides",
-			wantRPiSerial:    "serial42",
+			wantRPiSerial:    "abc42042",
 			wantKernelParams: []string{"quiet"},
 		},
 	}
@@ -164,7 +166,7 @@ func TestBackendResolver(t *testing.T) {
 	mac := net.HardwareAddr{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
 	ip := net.ParseIP("192.168.1.100")
 	be := &mockBackend{
-		hw: validHardware(mac.String(), ip.String(), true, "tmpl", "serial1", nil),
+		hw: validHardware(mac.String(), ip.String(), true, "tmpl", "abc00001", nil),
 	}
 	r := BackendResolver{Backend: be}
 
@@ -183,8 +185,18 @@ func TestBackendResolver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.RPI.SerialNum != "serial1" {
+		if info.RPI.SerialNum != "abc00001" {
 			t.Fatalf("unexpected serial: %q", info.RPI.SerialNum)
 		}
 	})
+}
+
+// FilterHardware serves the v1alpha1 fixture as the API server serves
+// it to a v1alpha2 reader.
+func (m *mockBackend) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
+	hw, err := m.filterV1Alpha1(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return paritytest.ToV1Alpha2(hw)
 }
