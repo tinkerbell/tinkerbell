@@ -89,6 +89,19 @@ If several WorkflowRuleSets match the same number of rules, the first one in alp
 
 This makes a catch-all WorkflowRuleSet possible. For example, given a WorkflowRuleSet named `server` with a rule that matches the MAC addresses of a set of servers, and a WorkflowRuleSet named `zzz-default` in the same namespace with a rule that matches any MAC address, each matches one rule for those servers, so `server` is used for them and `zzz-default` for every other Agent.
 
+## How to configure a Policy
+
+A `v1alpha2` Policy holds `workflowAutoCreation` rules. See [policy.yaml](v1alpha2/policy.yaml) for an example. Each rule has a `name`, a `priority`, one `attributesPattern` and the `config` of the Workflow it creates.
+
+- A Policy rule enrolls only an Agent that has a Hardware object, and only a Policy in that Hardware's namespace is considered. The Workflow's Tasks target the Hardware. An Agent without a Hardware is enrolled by a WorkflowRuleSet.
+- `attributesPattern` is one [Quamina pattern](https://github.com/timbray/quamina/blob/main/PATTERNS.md). It is matched against the Agent's attributes in the shape of `Hardware.status.attributes.inBand`, not the shape WorkflowRuleSets match.
+- `config.disabled: true` creates the Workflow with the `tinkerbell.org/disabled` annotation. Remove the annotation to let it run.
+- A rule without `config.tasks` is skipped.
+
+When Policy rules and WorkflowRuleSets both match, the highest `priority` wins. A WorkflowRuleSet has priority 0. Of equal priority, the first in alphabetical order of namespace, then name, is used.
+
+The Tink Controller translates a WorkflowRuleSet to a Policy when it can (see the [v1alpha2 migration](v1alpha2/MIGRATION.md#translated-kinds)). For an Agent that has a Hardware, such a WorkflowRuleSet is evaluated as its Policy, not twice.
+
 ## How to discover Agent attributes
 
 When starting out, it is recommended to create a WorkflowRuleSet that matches all Agents and disables running of a Workflow. This will create a disabled Workflow for each Agent that connects to Tink server. The Workflow will contain the Agent's attributes as an Annotation (`tinkerbell.org/agent-attributes`), which can be inspected to determine the Agent's characteristics for use in creating more specific rules. Attributes can be inspected using the following command:

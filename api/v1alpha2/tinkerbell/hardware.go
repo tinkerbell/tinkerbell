@@ -729,6 +729,32 @@ type StorageDevice struct {
 	Name string `json:"name"`
 }
 
+// The condition types of Hardware.status.conditions, written by Rufio from the BMC.
+const (
+	// HardwareConditionContactable is True while the BMC answers, False while it does not, and
+	// Unknown before it has been tried or when the BMC's connection cannot be resolved.
+	HardwareConditionContactable = "Contactable"
+
+	// HardwareConditionPoweredOn is True while the BMC reports the host powered on, False while it
+	// reports it powered off, and Unknown when it cannot say.
+	HardwareConditionPoweredOn = "PoweredOn"
+)
+
+// The reasons of the Hardware conditions.
+const (
+	// HardwareReasonReachable is the reason of Contactable=True.
+	HardwareReasonReachable = "Reachable"
+	// HardwareReasonUnreachable is the reason of Contactable=False.
+	HardwareReasonUnreachable = "Unreachable"
+	// HardwareReasonUnknown is the reason of Contactable=Unknown and of PoweredOn=Unknown.
+	HardwareReasonUnknown = "Unknown"
+
+	// HardwareReasonOn is the reason of PoweredOn=True.
+	HardwareReasonOn = "On"
+	// HardwareReasonOff is the reason of PoweredOn=False.
+	HardwareReasonOff = "Off"
+)
+
 // HardwareStatus defines the observed state of Hardware.
 type HardwareStatus struct {
 	// Conditions represents the latest available observations of an object's current state.

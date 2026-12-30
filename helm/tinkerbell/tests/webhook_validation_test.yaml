@@ -1,0 +1,70 @@
+suite: validating webhooks
+templates:
+  - templates/webhook-validation.yaml
+set:
+  trustedProxies: [127.0.0.1/24]
+  publicIP: 1.1.1.1
+  artifactsFileServer: http://2.2.2.2
+release:
+  namespace: tink
+tests:
+  - it: installs the generated configuration for the release
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingWebhookConfiguration}
+      - equal: {path: metadata.name, value: tinkerbell-webhook}
+      - equal: {path: 'metadata.annotations["cert-manager.io/inject-ca-from"]', value: tink/tinkerbell-webhook}
+      - lengthEqual: {path: webhooks, count: 4}
+      - equal: {path: 'webhooks[0].name', value: validation.hardware.tinkerbell.org}
+      - equal:
+          path: 'webhooks[0].clientConfig.service'
+          value: {name: tinkerbell-webhook, namespace: tink, path: /validate-tinkerbell-org-v1alpha2-hardware}
+      - equal: {path: 'webhooks[0].failurePolicy', value: Fail}
+      - notExists: {path: 'webhooks[0].namespaceSelector'}
+
+  # A write of the status must not depend on a webhook that Tinkerbell serves itself.
+  - it: validates the objects and not their status
+    asserts:
+      - equal: {path: 'webhooks[0].rules[0].resources', value: [hardware]}
+      - equal: {path: 'webhooks[1].rules[0].resources', value: [policies]}
+      - equal: {path: 'webhooks[2].rules[0].resources', value: [tasks]}
+      - equal: {path: 'webhooks[3].rules[0].resources', value: [workflows]}
+
+  - it: validates the namespaces Tinkerbell reads, with a Role
+    set:
+      rbac.type: Role
+      rbac.namespaces: [tink-a]
+    asserts:
+      - equal:
+          path: 'webhooks[3].namespaceSelector.matchExpressions'
+          value:
+            - key: kubernetes.io/metadata.name
+              operator: In
+              values: [tink, tink-a]
+
+  - it: lets a write through when Tinkerbell cannot be reached, when asked
+    set:
+      webhook.validation.failurePolicy: Ignore
+    asserts:
+      - equal: {path: 'webhooks[0].failurePolicy', value: Ignore}
+      - equal: {path: 'webhooks[3].failurePolicy', value: Ignore}
+
+  - it: refuses a failure policy that is not one
+    set:
+      webhook.validation.failurePolicy: Sometimes
+    asserts:
+      - failedTemplate:
+          errorMessage: 'webhook.validation.failurePolicy: "Sometimes" is not Fail or Ignore'
+
+  - it: installs nothing when validation is off
+    set:
+      webhook.validation.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: installs nothing without the webhook server
+    set:
+      webhook.enabled: false
+      crds.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}

@@ -8,6 +8,8 @@ import (
 	"github.com/go-logr/logr"
 	bmcv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	tinkv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	tinkv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,7 +27,9 @@ func newTestScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = tinkv1alpha1.AddToScheme(scheme)
+	_ = tinkv1alpha2.AddToScheme(scheme)
 	_ = bmcv1alpha1.AddToScheme(scheme)
+	_ = bmcv1alpha2.AddToScheme(scheme)
 	return scheme
 }
 
@@ -58,44 +62,55 @@ func newTestNamespace(name string) *corev1.Namespace {
 	}
 }
 
-func newTestHardware(name, namespace, mac, ip string) *tinkv1alpha1.Hardware {
-	hw := &tinkv1alpha1.Hardware{
+func newTestHardware(name, namespace, mac, ip string) *tinkv1alpha2.Hardware {
+	hw := &tinkv1alpha2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              name,
 			Namespace:         namespace,
 			CreationTimestamp: metav1.Now(),
 		},
-		Spec: tinkv1alpha1.HardwareSpec{},
 	}
 	if mac != "" || ip != "" {
-		hw.Spec.Interfaces = []tinkv1alpha1.Interface{
-			{
-				DHCP: &tinkv1alpha1.DHCP{
-					MAC: mac,
-				},
-			},
-		}
+		ni := tinkv1alpha2.NetworkInterface{}
 		if ip != "" {
-			hw.Spec.Interfaces[0].DHCP.IP = &tinkv1alpha1.IP{Address: ip}
+			ni.IPAM = &tinkv1alpha2.IPAM{IPv4: &tinkv1alpha2.IPConfig{Address: ip, Prefix: 24}}
 		}
+		hw.Spec.NetworkInterfaces = tinkv1alpha2.NetworkInterfaces{tinkv1alpha2.MAC(mac): ni}
 	}
 	return hw
 }
 
-func newTestWorkflow(name, templateRef string, state tinkv1alpha1.WorkflowState) *tinkv1alpha1.Workflow {
-	return &tinkv1alpha1.Workflow{
+// newTestWorkflow returns a Workflow that runs the Task named task. A state of
+// Pending, Running, Succeeded or Failed sets the Workflow's Succeeded condition
+// the way the controller does; any other state leaves the status empty.
+func newTestWorkflow(name, task, state string) *tinkv1alpha2.Workflow {
+	wf := &tinkv1alpha2.Workflow{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              name,
 			Namespace:         "default",
 			CreationTimestamp: metav1.Now(),
 		},
-		Spec: tinkv1alpha1.WorkflowSpec{
-			TemplateRef: templateRef,
-		},
-		Status: tinkv1alpha1.WorkflowStatus{
-			State: state,
+		Spec: tinkv1alpha2.WorkflowSpec{
+			Tasks: []tinkv1alpha2.WorkflowTask{{
+				Name:    "task",
+				TaskRef: &tinkv1alpha2.SimpleReference{Name: task},
+			}},
 		},
 	}
+	cond := metav1.Condition{Type: tinkv1alpha2.WorkflowConditionSucceeded, Status: metav1.ConditionUnknown, Reason: tinkv1alpha2.ReasonPending}
+	switch state {
+	case statusPending:
+	case statusRunning:
+		cond.Reason = tinkv1alpha2.ReasonRunning
+	case "Succeeded":
+		cond.Status, cond.Reason = metav1.ConditionTrue, tinkv1alpha2.ReasonSucceeded
+	case statusFailed:
+		cond.Status, cond.Reason = metav1.ConditionFalse, tinkv1alpha2.ReasonActionFailed
+	default:
+		return wf
+	}
+	wf.Status.Conditions = []metav1.Condition{cond}
+	return wf
 }
 
 func newTestTemplate(name string, data *string) *tinkv1alpha1.Template {
@@ -129,20 +144,18 @@ func newTestBMCMachine(name, namespace, host string, power bmcv1alpha1.PowerStat
 	}
 }
 
-func newTestBMCJob(name, namespace, machine string, conditions []bmcv1alpha1.JobCondition) *bmcv1alpha1.Job {
-	return &bmcv1alpha1.Job{
+// newTestBMCJob returns a Job that runs against the Hardware named hardware.
+func newTestBMCJob(name, namespace, hardware string, conditions []bmcv1alpha2.Condition) *bmcv1alpha2.Job {
+	return &bmcv1alpha2.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              name,
 			Namespace:         namespace,
 			CreationTimestamp: metav1.Now(),
 		},
-		Spec: bmcv1alpha1.JobSpec{
-			MachineRef: bmcv1alpha1.MachineRef{
-				Name:      machine,
-				Namespace: namespace,
-			},
+		Spec: bmcv1alpha2.JobSpec{
+			HardwareRef: &bmcv1alpha2.SimpleReference{Name: hardware},
 		},
-		Status: bmcv1alpha1.JobStatus{
+		Status: bmcv1alpha2.JobStatus{
 			Conditions: conditions,
 		},
 	}

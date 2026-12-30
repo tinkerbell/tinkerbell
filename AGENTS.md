@@ -37,7 +37,7 @@ make helm-lint helm-test
 
 ## Generated code
 
-Never edit generated files by hand: CRD manifests, `zz_generated.deepcopy.go`, protobuf code, and UI templ/CSS output. Change the source, then run:
+Never edit generated files by hand: CRD manifests, `zz_generated.deepcopy.go`, `zz_generated.conversion.go`, protobuf code, and UI templ/CSS output. Change the source, then run:
 
 ```sh
 make generate generate-proto ui-generate manifests

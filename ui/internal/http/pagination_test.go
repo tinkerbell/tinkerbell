@@ -268,6 +268,142 @@ func TestGetPaginatedTemplates(t *testing.T) {
 	}
 }
 
+func TestGetPaginatedTasks(t *testing.T) {
+	tests := []struct {
+		name         string
+		tasks        []webtpl.Task
+		page         int
+		itemsPerPage int
+		wantPage     int
+		wantTotal    int
+		wantCount    int
+	}{
+		{
+			name:         "empty list",
+			tasks:        []webtpl.Task{},
+			page:         1,
+			itemsPerPage: 10,
+			wantPage:     1,
+			wantTotal:    1,
+			wantCount:    0,
+		},
+		{
+			name:         "single page",
+			tasks:        makeTaskList(5),
+			page:         1,
+			itemsPerPage: 10,
+			wantPage:     1,
+			wantTotal:    1,
+			wantCount:    5,
+		},
+		{
+			name:         "second of three pages",
+			tasks:        makeTaskList(25),
+			page:         2,
+			itemsPerPage: 10,
+			wantPage:     2,
+			wantTotal:    3,
+			wantCount:    10,
+		},
+		{
+			name:         "page past the end is clamped",
+			tasks:        makeTaskList(25),
+			page:         9,
+			itemsPerPage: 10,
+			wantPage:     3,
+			wantTotal:    3,
+			wantCount:    5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := GetPaginatedTasks(tt.tasks, tt.page, tt.itemsPerPage)
+
+			if result.Pagination.CurrentPage != tt.wantPage {
+				t.Errorf("CurrentPage = %d, want %d", result.Pagination.CurrentPage, tt.wantPage)
+			}
+			if result.Pagination.TotalPages != tt.wantTotal {
+				t.Errorf("TotalPages = %d, want %d", result.Pagination.TotalPages, tt.wantTotal)
+			}
+			if len(result.Tasks) != tt.wantCount {
+				t.Errorf("len(Tasks) = %d, want %d", len(result.Tasks), tt.wantCount)
+			}
+			if result.Pagination.ResourcePath != "/tasks" {
+				t.Errorf("ResourcePath = %s, want /tasks", result.Pagination.ResourcePath)
+			}
+		})
+	}
+}
+
+func TestGetPaginatedPolicies(t *testing.T) {
+	tests := []struct {
+		name         string
+		policies     []webtpl.Policy
+		page         int
+		itemsPerPage int
+		wantPage     int
+		wantTotal    int
+		wantCount    int
+	}{
+		{
+			name:         "empty list",
+			policies:     []webtpl.Policy{},
+			page:         1,
+			itemsPerPage: 10,
+			wantPage:     1,
+			wantTotal:    1,
+			wantCount:    0,
+		},
+		{
+			name:         "single page",
+			policies:     makePolicyList(5),
+			page:         1,
+			itemsPerPage: 10,
+			wantPage:     1,
+			wantTotal:    1,
+			wantCount:    5,
+		},
+		{
+			name:         "second of three pages",
+			policies:     makePolicyList(25),
+			page:         2,
+			itemsPerPage: 10,
+			wantPage:     2,
+			wantTotal:    3,
+			wantCount:    10,
+		},
+		{
+			name:         "page past the end is clamped",
+			policies:     makePolicyList(25),
+			page:         9,
+			itemsPerPage: 10,
+			wantPage:     3,
+			wantTotal:    3,
+			wantCount:    5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := GetPaginatedPolicies(tt.policies, tt.page, tt.itemsPerPage)
+
+			if result.Pagination.CurrentPage != tt.wantPage {
+				t.Errorf("CurrentPage = %d, want %d", result.Pagination.CurrentPage, tt.wantPage)
+			}
+			if result.Pagination.TotalPages != tt.wantTotal {
+				t.Errorf("TotalPages = %d, want %d", result.Pagination.TotalPages, tt.wantTotal)
+			}
+			if len(result.Policies) != tt.wantCount {
+				t.Errorf("len(Policies) = %d, want %d", len(result.Policies), tt.wantCount)
+			}
+			if result.Pagination.ResourcePath != "/policies" {
+				t.Errorf("ResourcePath = %s, want /policies", result.Pagination.ResourcePath)
+			}
+		})
+	}
+}
+
 func TestGetPaginatedBMCMachines(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -451,6 +587,28 @@ func makeTemplateList(count int) []webtpl.Template {
 		}
 	}
 	return templates
+}
+
+func makeTaskList(count int) []webtpl.Task {
+	tasks := make([]webtpl.Task, count)
+	for i := range count {
+		tasks[i] = webtpl.Task{
+			Name:      "task-" + string(rune('a'+i%26)),
+			Namespace: "default",
+		}
+	}
+	return tasks
+}
+
+func makePolicyList(count int) []webtpl.Policy {
+	policies := make([]webtpl.Policy, count)
+	for i := range count {
+		policies[i] = webtpl.Policy{
+			Name:      "policy-" + string(rune('a'+i%26)),
+			Namespace: "default",
+		}
+	}
+	return policies
 }
 
 func makeBMCMachineList(count int) []webtpl.BMCMachine {

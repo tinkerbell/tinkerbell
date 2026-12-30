@@ -1,0 +1,43 @@
+{{- if .Values.webhook.enabled }}
+# The API server reaches the CRD conversion webhook through this Service. It is separate from
+# the main Service, which exposes Tinkerbell outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.name }}-webhook
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  # Tinkerbell is ready once it has read its objects, and the API server needs the webhook to
+  # serve those stored as v1alpha1.
+  publishNotReadyAddresses: true
+  ports:
+  - port: 443
+    targetPort: webhook
+    protocol: TCP
+  selector:
+    {{- with .Values.service.selector }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Values.name }}-webhook
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.name }}-webhook
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  dnsNames:
+  - {{ .Values.name }}-webhook.{{ .Release.Namespace }}.svc
+  - {{ .Values.name }}-webhook.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: {{ .Values.name }}-webhook
+  secretName: {{ .Values.name }}-webhook-cert
+{{- end }}

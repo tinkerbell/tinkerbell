@@ -19,12 +19,12 @@ func RegisterTinkControllerFlags(fs *Set, t *TinkControllerConfig) {
 
 var TinkControllerEnableLeaderElection = Config{
 	Name:  "tink-controller-enable-leader-election",
-	Usage: "enable leader election for controller manager",
+	Usage: "run the Tink controllers only in the replica that is elected leader; the leader is elected once, for the Tink controller and Rufio, unless --enable-shared-manager is false",
 }
 
 var TinkControllerLeaderElectionNamespace = Config{
 	Name:  "tink-controller-leader-election-namespace",
-	Usage: "namespace in which the leader election lease will be created; empty means the backend namespace when that is set",
+	Usage: "namespace in which the leader election lease will be created; empty means the backend namespace when that is set; must be the same as --rufio-controller-leader-election-namespace when both elect a leader, unless --enable-shared-manager is false",
 }
 
 var TinkControllerLogLevel = Config{

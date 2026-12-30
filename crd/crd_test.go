@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -82,13 +83,31 @@ func TestMigrateAndReady(t *testing.T) {
 	if err := m.MigrateAndReady(context.Background()); err != nil {
 		t.Errorf("failed to migrate CRDs: %v", err)
 	}
+	// Nothing converts between the versions of a CRD installed this way.
+	for name := range m.CRDs {
+		got, ok := curCRDs.Load(name)
+		if !ok {
+			t.Errorf("CRD %s was not created", name)
+			continue
+		}
+		versions := got.(*v1.CustomResourceDefinition).Spec.Versions
+		if len(versions) != 1 || !versions[0].Storage {
+			t.Errorf("CRD %s has %d versions, want its storage version only", name, len(versions))
+		}
+	}
 }
 
 // TestCRDsPassAPIServerValidation catches CRDs that generate cleanly but that
 // the API server rejects, such as CEL rules that don't compile or exceed the
 // estimated cost budget.
 func TestCRDsPassAPIServerValidation(t *testing.T) {
-	for version, crds := range CRDsByVersion {
+	merged, err := Merge(TinkerbellDefaults, TinkerbellV1Alpha2)
+	if err != nil {
+		t.Fatalf("failed to merge the CRDs: %v", err)
+	}
+	sets := maps.Clone(CRDsByVersion)
+	sets["merged"] = merged
+	for version, crds := range sets {
 		for name, raw := range crds {
 			t.Run(version+"/"+name, func(t *testing.T) {
 				crd := &v1.CustomResourceDefinition{}

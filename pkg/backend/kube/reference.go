@@ -8,8 +8,9 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"quamina.net/go/quamina"
 )
 
@@ -22,7 +23,19 @@ type evaluationData struct {
 	// Source is the Object that contains the references.
 	Source source `json:"source,omitempty"`
 	// Reference is a reference to another Object from the source.
-	Reference tinkerbell.Reference `json:"reference,omitempty"`
+	Reference eventReference `json:"reference,omitempty"`
+}
+
+// eventReference is a reference as the flag rules see it. A v1alpha2 Reference
+// has no namespace, the referent is in the namespace of the object holding the
+// reference, so Namespace is that namespace: a rule written for the reference
+// namespace matches as it did when references named one.
+type eventReference struct {
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Group     string `json:"group,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Resource  string `json:"resource,omitempty"`
 }
 
 // source is the Object that contains the references.
@@ -33,14 +46,17 @@ type source struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
-// ResolveReferences returns the objects hw's spec.references point to, keyed by
-// reference name. When b.Namespaces is set, a reference outside them is reported in
-// the error without being read. Otherwise a reference is read only if the allow
-// list matches it or the deny list does not; with no deny list configured, an
-// implicit deny-all rule is used and can still be overridden by an allow-list
-// match. Denied and unreadable references are omitted from the map and reported
-// in the error; other references are still returned.
-func (b *Backend) ResolveReferences(ctx context.Context, hw *tinkerbell.Hardware) (map[string]any, error) {
+// ResolveReferencesFor returns the objects refs point to, keyed by reference
+// name, for src, the object holding refs (a Hardware, Task or Workflow). A
+// reference names an object in src's namespace, and the rules see that
+// namespace as reference.namespace. When b.Namespaces is set and does not
+// include src's namespace, the references are reported in the error without
+// being read. Otherwise a reference is read only if the allow list matches it or
+// the deny list does not; with no deny list configured, an implicit deny-all rule
+// is used and can still be overridden by an allow-list match. Rules see src as
+// the source. Denied and unreadable references are omitted from the map and
+// reported in the error; other references are still returned.
+func (b *Backend) ResolveReferencesFor(ctx context.Context, src types.NamespacedName, refs map[string]v1alpha2.Reference) (map[string]any, error) {
 	logger := logr.FromContextOrDiscard(ctx)
 	denylist := b.HardwareReferenceDenyListRules
 	if len(denylist) == 0 {
@@ -49,7 +65,7 @@ func (b *Backend) ResolveReferences(ctx context.Context, hw *tinkerbell.Hardware
 
 	references := make(map[string]any)
 	var refErr error
-	for refName, rf := range hw.Spec.References {
+	for refName, rf := range refs {
 		var missing []string
 		if rf.Name == "" {
 			missing = append(missing, "name")
@@ -68,15 +84,15 @@ func (b *Backend) ResolveReferences(ctx context.Context, hw *tinkerbell.Hardware
 		}
 		rf.Group = strings.ToLower(rf.Group)
 		rf.Resource = strings.ToLower(rf.Resource)
-		if !b.Watches(rf.Namespace) {
-			err := fmt.Errorf("reference %q namespace %q is outside configured backend namespaces %q", refName, rf.Namespace, strings.Join(b.Namespaces, ","))
+		if !b.Watches(src.Namespace) {
+			err := fmt.Errorf("reference %q namespace %q is outside configured backend namespaces %q", refName, src.Namespace, strings.Join(b.Namespaces, ","))
 			refErr = errors.Join(refErr, err)
 			continue
 		}
 
 		ed := evaluationData{
-			Source:    source{Name: hw.Name, Namespace: hw.Namespace},
-			Reference: rf,
+			Source:    source{Name: src.Name, Namespace: src.Namespace},
+			Reference: eventReference{Namespace: src.Namespace, Name: rf.Name, Group: rf.Group, Version: rf.Version, Resource: rf.Resource},
 		}
 		denied, drules, err := evaluate(ctx, denylist, ed)
 		if err != nil {
@@ -97,11 +113,11 @@ func (b *Backend) ResolveReferences(ctx context.Context, hw *tinkerbell.Hardware
 		}
 		logger.V(1).Info("reference allowed", "referenceName", refName, "denyRules", drules, "allowRules", arules)
 		gvr := schema.GroupVersionResource{Group: rf.Group, Version: rf.Version, Resource: rf.Resource}
-		if v, err := b.dynamicRead(ctx, gvr, rf.Name, rf.Namespace); err == nil || v != nil {
+		if v, err := b.dynamicRead(ctx, gvr, rf.Name, src.Namespace); err == nil || v != nil {
 			references[refName] = v
 		} else {
 			refErr = errors.Join(refErr, err)
-			logger.V(1).Info("error getting reference", "referenceName", rf.Name, "namespace", rf.Namespace, "gvr", gvr, "error", err, "refNil", v == nil)
+			logger.V(1).Info("error getting reference", "referenceName", rf.Name, "namespace", src.Namespace, "gvr", gvr, "error", err, "refNil", v == nil)
 		}
 	}
 

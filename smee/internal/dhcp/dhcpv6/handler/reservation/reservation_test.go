@@ -14,10 +14,12 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv6"
 	"github.com/insomniacslk/dhcp/iana"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	tbotel "github.com/tinkerbell/tinkerbell/pkg/otel"
 	v6 "github.com/tinkerbell/tinkerbell/smee/internal/dhcp/dhcpv6"
+	"github.com/tinkerbell/tinkerbell/smee/internal/paritytest"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -65,7 +67,7 @@ type hardwareNotFoundError struct{}
 func (hardwareNotFoundError) Error() string  { return "not found" }
 func (hardwareNotFoundError) NotFound() bool { return true }
 
-func (m *mockBackend) FilterHardware(_ context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
+func (m *mockBackend) filterV1Alpha1(_ context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -1103,7 +1105,8 @@ func TestHandleReleaseAndDeclineIgnoreUnusableHardware(t *testing.T) {
 	for _, messageType := range []dhcpv6.MessageType{dhcpv6.MessageTypeRelease, dhcpv6.MessageTypeDecline} {
 		t.Run(messageType.String(), func(t *testing.T) {
 			hardware := hardwareForMAC(mac, "2001:db8::100", "", true)
-			hardware.Spec.Interfaces[0].Netboot = nil
+			// A bad iPXE script URL makes the Hardware unusable.
+			hardware.Spec.Interfaces[0].Netboot.IPXE = &tinkerbell.IPXE{URL: "not a URL"}
 			handler := newHandler(t, map[string]*tinkerbell.Hardware{
 				mac.String(): hardware,
 			})
@@ -1710,4 +1713,20 @@ func hardwareForMAC(mac net.HardwareAddr, ip, netmask string, allowNetboot bool)
 			},
 		},
 	}
+}
+
+// FilterHardware serves the v1alpha1 fixture as the API server serves
+// it to a v1alpha2 reader.
+func (m *mockBackend) FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error) {
+	hw, err := m.filterV1Alpha1(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	v2, err := paritytest.ToV1Alpha2(hw)
+	if err != nil {
+		return nil, err
+	}
+	// A URL the CRD would not admit stays in what the backend serves.
+	paritytest.RestoreIPXEURLs(hw, v2)
+	return v2, nil
 }

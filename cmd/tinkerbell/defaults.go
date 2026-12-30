@@ -25,6 +25,7 @@ const (
 	defaultSecondStarPort          = 2222
 	defaultHTTPPort                = 7080
 	defaultHTTPSPort               = 7443
+	defaultWebhookPort             = 9443
 	defaultTinkServerPort          = 42113
 )
 
@@ -403,7 +404,7 @@ func primaryNamespace(namespaces []string, podNamespace string) string {
 }
 
 // followBackendNamespace defaults the Tink Controller, Rufio, auto-discovery,
-// leader-election and CRD-migration settings to follow the backend namespaces.
+// leader-election, CRD-migration and v1alpha1-cleanup settings to follow the backend namespaces.
 // Settings for which isSet reports true are left as configured.
 func followBackendNamespace(globals *flag.GlobalConfig, ts *flag.TinkServerConfig, tc *flag.TinkControllerConfig, rc *flag.RufioConfig, isSet func(name string) bool, inCluster bool, podNamespace string) {
 	namespaces := globals.BackendKubeNamespaces
@@ -414,13 +415,14 @@ func followBackendNamespace(globals *flag.GlobalConfig, ts *flag.TinkServerConfi
 	if len(namespaces) == 0 {
 		return
 	}
-	tc.Config.Namespaces = slices.Clone(namespaces)
-	rc.Config.Namespaces = slices.Clone(namespaces)
 	if !isSet(flag.TinkerbellAutoDiscoveryNamespace.Name) {
 		ts.Config.Auto.Discovery.Namespace = primaryNamespace(namespaces, podNamespace)
 	}
 	// A backend namespace usually means a namespaced credential, which cannot write cluster-scoped CRDs.
 	if !isSet(flag.EnableCRDMigrations.Name) {
 		globals.EnableCRDMigrations = false
+	}
+	if !isSet(flag.EnableV1alpha1Cleanup.Name) {
+		globals.EnableV1alpha1Cleanup = false
 	}
 }

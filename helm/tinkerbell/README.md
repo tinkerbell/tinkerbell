@@ -7,6 +7,8 @@ This Helm chart deploys Tinkerbell, the bare metal provisioning engine that supp
 - Kubernetes 1.35+ for the default CaptainOS OSIE, which needs the `ImageVolume` feature.
   Older clusters can enable the feature gate or use HookOS instead. See [CaptainOS](#captainos).
 - Helm 3.2.0+
+- [cert-manager](https://cert-manager.io), which issues the certificate of the CRD conversion webhook.
+  See [CRDs and the conversion webhook](#crds-and-the-conversion-webhook).
 
 ## Installation
 
@@ -420,25 +422,73 @@ rbac:
 | --- | --- | --- |
 | Backend namespaces | empty: all namespaces | the release namespace plus `rbac.namespaces` |
 | RBAC | `ClusterRole` and `ClusterRoleBinding`, including CRDs | a `Role` and `RoleBinding` in each backend namespace, without CRDs |
-| CRD migrations (`deployment.envs.globals.enableCRDMigrations`) | on | off: install the CRDs once with `kubectl apply -k crd/` |
+| CRD migrations (`deployment.envs.globals.enableCRDMigrations`) | off while the chart installs the CRDs (`crds.enabled`), on otherwise | off |
+| Cleanup of `v1alpha1` (`deployment.envs.globals.enableV1alpha1Cleanup`) | on | off |
 | Leader-election Leases and their `Role` | the release namespace | the release namespace |
 | Auto-discovered Hardware | the release namespace | the release namespace |
 
+The chart installs the cluster-scoped CRDs with either profile. Set `crds.enabled` to `false` when the release must not create them. See [CRDs and the conversion webhook](#crds-and-the-conversion-webhook).
+
 `rbac.namespaces` must be empty with `ClusterRole`, which already grants every namespace; rendering fails otherwise. The Role and RoleBinding subjects stay the release service account.
 
-When backend namespaces are set, every part of Tinkerbell reads and writes only in them: Smee, Tootles, Tink Server (including auto-discovery and auto-enrollment), the Tink Controller, Rufio, Second Star, UI auto-login, Hardware references and leader election. Each type is watched once per namespace, because Kubernetes authorizes a cluster-wide watch only against cluster-wide permissions; for the same reason, UI auto-login's "All" view lists each backend namespace in turn. Settings that take a single namespace (auto-discovered Hardware and leader-election Leases) use the backend namespace when there is exactly one, and the release namespace otherwise. The exceptions are the explicit values below, and CRD migrations, which are cluster-scoped. UI user login is not affected; it uses the user's own credentials.
+When backend namespaces are set, every part of Tinkerbell reads and writes only in them: Smee, Tootles, Tink Server (including auto-discovery and auto-enrollment), the Tink Controller, Rufio, Second Star, UI auto-login, Hardware references and leader election. Each type is watched once per namespace, because Kubernetes authorizes a cluster-wide watch only against cluster-wide permissions; for the same reason, UI auto-login's "All" view lists each backend namespace in turn. Settings that take a single namespace (auto-discovered Hardware and leader-election Leases) use the backend namespace when there is exactly one, and the release namespace otherwise. The exceptions are the explicit values below, and CRD migrations and the migration of stored objects, which are cluster-scoped. UI user login is not affected; it uses the user's own credentials.
+
+### CRDs and the conversion webhook
+
+The Hardware, Workflow and Job CRDs serve `v1alpha1` and `v1alpha2` and store `v1alpha2`. The API server converts between the two with Tinkerbell's conversion webhook. See the [v1alpha2 migration](../../docs/technical/v1alpha2/MIGRATION.md).
+
+- `crds.enabled` (default `true`): the chart installs the CRDs. It builds those that serve both versions from the per-version CRDs in `crd/bases` and points them at the webhook. The CRDs are kept when the release is uninstalled, because deleting a CRD deletes its objects.
+- `crds.v1alpha1` (default `false`): the chart installs the deprecated version, which is the CRDs of the kinds only `v1alpha1` has (Template, WorkflowRuleSet, bmc Machine and bmc Task) and `v1alpha1` of Hardware, Workflow and Job. Without it the chart leaves those four CRDs out and installs the other three with `v1alpha1` listed and not served, so a new cluster has the `v1alpha2` API alone. A cluster that has `v1alpha1` keeps it: the four CRDs are not part of the release and stay until Tinkerbell deletes them, and the chart goes on serving `v1alpha1` of the other three while the cluster does. It reads that from the cluster, so set this to `true` when the chart is rendered without one (`helm template`) for a cluster that still uses `v1alpha1`.
+- `crds.storageVersionMigration` (default `true`): the chart creates a `StorageVersionMigration` for Hardware, Workflow and Job, with which the cluster rewrites the objects that are still stored as `v1alpha1`. It is left out in a cluster without the `storagemigration.k8s.io/v1` API. Whoever installs the release needs permission to create these cluster-scoped objects.
+- `webhook.enabled` (default `true`): Tinkerbell serves the webhook, and the [validation](#validation) of its objects, on `webhook.port`, behind the `<name>-webhook` Service. A cert-manager `Issuer` and `Certificate` provide its certificate, and cert-manager injects the CA into the CRDs.
+
+Tinkerbell takes `v1alpha1` out of the cluster once nothing of it is left (`deployment.envs.globals.enableV1alpha1Cleanup`): it deletes the four CRDs when none of their kinds has an object, which is when it has replaced every such object with its `v1alpha2` form, and then stops serving `v1alpha1` of Hardware, Workflow and Job. It restarts itself, in place, when those CRDs go. Set `enableV1alpha1Cleanup` to `false` while anything still uses `v1alpha1`. With `crds.v1alpha1: true` and the cleanup on, each upgrade of the release installs `v1alpha1` again, and Tinkerbell takes it out again. See [The cleanup](../../docs/technical/v1alpha2/MIGRATION.md#the-cleanup).
+
+To install the CRDs yourself, apply them as the chart renders them for the release's name, namespace and values, and install the release with `crds.enabled` set to `false`:
+
+```bash
+helm template <release> <chart> --namespace <namespace> --values <values file> --set crds.enabled=true --show-only templates/crds.yaml | kubectl apply -f -
+```
+
+`helm template` reads no cluster: add `--set crds.v1alpha1=true` for a cluster that still uses `v1alpha1`, and `--api-versions storagemigration.k8s.io/v1` to have the `StorageVersionMigration` objects rendered.
+
+Keep `webhook.enabled`: those CRDs call the same webhook.
+
+With both set to `false`, Tinkerbell installs the CRDs itself when `enableCRDMigrations` is on. It then serves `v1alpha2` only.
 
 Escape hatches:
 
 - **A `ClusterRole` limited to one namespace:** set `deployment.envs.globals.backendKubeNamespace`. CRD migrations stay on.
+- **Cleanup of `v1alpha1`:** set `enableV1alpha1Cleanup` to `true` or `false` to override the profile. With `rbac.type: Role`, enabling it also requires separately granting the release service account cluster-scoped permissions to read, update and delete CRDs and to list the four kinds in every namespace.
 - **CRD migrations:** set `enableCRDMigrations` to `true` or `false` to override the profile. With `rbac.type: Role`, enabling migrations also requires separately granting the release service account cluster-scoped permissions to manage CRDs.
 
 `deployment.envs.globals.backendKubeNamespace` is deprecated. With `Role` it is one more entry in `rbac.namespaces`; with `ClusterRole` it limits Tinkerbell to that one namespace, as before.
 
-Explicit `autoDiscoveryNamespace` and `leaderElectionNamespace` values are used as given and are not checked against the other settings. The chart grants Lease access only in the namespace described above, so a `leaderElectionNamespace` elsewhere needs its own `Role`. When backend namespaces are set, Tinkerbell only sees Hardware in them, so an `autoDiscoveryNamespace` elsewhere creates Hardware that Tinkerbell then cannot find.
+Explicit `autoDiscoveryNamespace` and `leaderElectionNamespace` values are used as given and are not checked against the other settings. By default the Tink Controller and Rufio run in one controller manager, which elects one leader with one Lease: when both have `enableLeaderElection`, their `leaderElectionNamespace` values must be the same, or Tinkerbell does not start. The Lease is `tink-controller.tinkerbell.org`, or `e74dec1a.bmc.tinkerbell.org` when only Rufio elects a leader. The controllers of the one that has `enableLeaderElection: false` run in every replica. With `deployment.envs.globals.enableSharedManager: false` the Tink Controller and Rufio each have a controller manager of their own, with their own cache, client rate limit and Lease (the two named above), so one replica can lead the Tink Controller while another leads Rufio, and their `leaderElectionNamespace` values may differ. The chart grants Lease access only in the namespace described above, so a `leaderElectionNamespace` elsewhere needs its own `Role`. When backend namespaces are set, Tinkerbell only sees Hardware in them, so an `autoDiscoveryNamespace` elsewhere creates Hardware that Tinkerbell then cannot find.
 
 > [!IMPORTANT]
 > When `backendKubeNamespace` is set to a namespace other than the release namespace, the leader-election Leases are in that namespace with `ClusterRole`, and in the release namespace with `Role`, which also adds the release namespace to the backend namespaces and puts newly auto-discovered Hardware there. If an upgrade changes the Lease namespace, the old and new pods can both lead during a rolling update until the old pod stops, and Rufio could run a BMC Task twice. Upgrade once with `--set deployment.strategy.type=Recreate`, or scale the Deployment to zero first.
+
+### Validation
+
+With `webhook.validation.enabled` (default `true`) the chart installs a `ValidatingWebhookConfiguration`, and the API server asks Tinkerbell about a `v1alpha2` Hardware, Workflow, Task or Policy before it stores it. An object written through `v1alpha1` is converted first. Tinkerbell rejects what it would fail on once it used the object, and what a CRD schema cannot express:
+
+| Kind | Rejected |
+| --- | --- |
+| Hardware | A MAC address that another Hardware has, in any namespace Tinkerbell reads. Tinkerbell finds the Hardware of a machine by its MAC address, and finds none when two have it. |
+| Workflow | A template in the spec that does not parse, and templates that refer to each other in a cycle. A Workflow created through `v1alpha1` is rendered from its Template and is not checked. |
+| Task | A template in the spec that does not parse, and templates that refer to each other in a cycle. |
+| Policy | A Quamina pattern that does not compile, and a label selector that is not one. |
+
+Whether a template renders is not checked: that depends on the Hardware and the references of the Workflow that runs. On an update only what the update changes is checked, so an object that was stored before it was validated can still be written. Writes of the status of an object are not validated. Nothing is defaulted.
+
+- `webhook.validation.failurePolicy` (default `Fail`): what the API server does with a write when it cannot reach Tinkerbell. `Fail` rejects the write, so Hardware, Workflows, Tasks and Policies cannot be created or changed while no Tinkerbell pod answers, which includes the moment of an upgrade from a version that has no validation. `Ignore` stores the object unvalidated.
+- With backend namespaces set, only objects in those namespaces are validated.
+- The Hardware check reads a cache, so two Hardware created at the same moment with one MAC address can both be stored.
+
+Where Tinkerbell installs the CRDs itself, nothing is validated: there is no webhook configuration. The objects it would have rejected fail when they are used, as they did before.
+
+The configuration is generated from the `+kubebuilder:webhook` markers of `pkg/webhooks` by `make manifests`, into `files/webhooks`.
 
 ## Hardware Rendering
 

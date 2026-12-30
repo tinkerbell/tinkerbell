@@ -120,3 +120,67 @@ func TestRegisterGlobalBackendKubeNamespaces(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterGlobalEnableSharedManager(t *testing.T) {
+	tests := map[string]struct {
+		env  string
+		args []string
+		want bool
+	}{
+		"the default":  {want: true},
+		"flag":         {args: []string{"--enable-shared-manager=false"}},
+		"env":          {env: "false"},
+		"env, enabled": {env: "true", want: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("TINKERBELL_ENABLE_SHARED_MANAGER", tt.env)
+			}
+			// The command starts from a manager that is shared.
+			cfg := &GlobalConfig{EnableSharedManager: true}
+			fs := ff.NewFlagSet("test")
+			RegisterGlobal(&Set{FlagSet: fs}, cfg)
+			cmd := &ff.Command{Name: "test", Flags: fs}
+
+			if err := cmd.Parse(tt.args, ff.WithEnvVarPrefix(EnvVarPrefix)); err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if cfg.EnableSharedManager != tt.want {
+				t.Errorf("EnableSharedManager = %v, want %v", cfg.EnableSharedManager, tt.want)
+			}
+		})
+	}
+}
+
+func TestRegisterGlobalEnableV1alpha1Cleanup(t *testing.T) {
+	tests := map[string]struct {
+		env  string
+		args []string
+		want bool
+	}{
+		"the default":  {want: true},
+		"flag":         {args: []string{"--enable-v1alpha1-cleanup=false"}},
+		"env":          {env: "false"},
+		"env, enabled": {env: "true", want: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("TINKERBELL_ENABLE_V1ALPHA1_CLEANUP", tt.env)
+			}
+			// The command starts with the cleanup enabled.
+			cfg := &GlobalConfig{EnableV1alpha1Cleanup: true}
+			fs := ff.NewFlagSet("test")
+			RegisterGlobal(&Set{FlagSet: fs}, cfg)
+			cmd := &ff.Command{Name: "test", Flags: fs}
+
+			if err := cmd.Parse(tt.args, ff.WithEnvVarPrefix(EnvVarPrefix)); err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if cfg.EnableV1alpha1Cleanup != tt.want {
+				t.Errorf("EnableV1alpha1Cleanup = %v, want %v", cfg.EnableV1alpha1Cleanup, tt.want)
+			}
+		})
+	}
+}

@@ -9,7 +9,10 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	bmcv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -95,6 +98,14 @@ func NewBackend(cfg Backend, opts ...cluster.Option) (*Backend, error) {
 		return nil, err
 	}
 
+	if err := v1alpha2.AddToScheme(rs); err != nil {
+		return nil, err
+	}
+
+	if err := bmcv1alpha2.AddToScheme(rs); err != nil {
+		return nil, err
+	}
+
 	conf := func(o *cluster.Options) {
 		o.Scheme = rs
 		if len(cfg.Namespaces) > 0 {
@@ -118,7 +129,14 @@ func NewBackend(cfg Backend, opts ...cluster.Option) (*Backend, error) {
 	}
 
 	for _, i := range cfg.Indexes {
-		if err := c.GetFieldIndexer().IndexField(context.Background(), i.Obj, i.Field, i.ExtractValue); err != nil {
+		err := c.GetFieldIndexer().IndexField(context.Background(), i.Obj, i.Field, i.ExtractValue)
+		// The index of a deprecated kind that is not installed, its CRD removed once nothing of the kind
+		// was left: there is nothing to look up, and what looks it up gets that answer (see
+		// BMCConnection). Any other kind that is missing is an error.
+		if _, deprecated := i.Obj.(*bmc.Machine); deprecated && meta.IsNoMatchError(err) {
+			continue
+		}
+		if err != nil {
 			return nil, fmt.Errorf("failed to setup indexer(%s): %w", i.Field, err)
 		}
 	}
@@ -147,6 +165,18 @@ func NewBackend(cfg Backend, opts ...cluster.Option) (*Backend, error) {
 	}
 
 	return b, nil
+}
+
+// ClientConfig returns the Kubernetes client config that a Backend made of cfg uses.
+func ClientConfig(cfg Backend) (*rest.Config, error) {
+	if cfg.ClientConfig != nil {
+		return cfg.ClientConfig, nil
+	}
+	loaded, err := loadConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return loaded.ClientConfig, nil
 }
 
 func loadConfig(cfg Backend) (Backend, error) {

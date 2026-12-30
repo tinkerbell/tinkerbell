@@ -230,6 +230,8 @@ type WorkflowCondition struct {
 }
 
 // Task represents a series of actions to be completed by an Agent.
+//
+// +k8s:conversion-gen=false
 type Task struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
@@ -240,6 +242,8 @@ type Task struct {
 }
 
 // Action represents a workflow action.
+//
+// +k8s:conversion-gen=false
 type Action struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name,omitempty"`

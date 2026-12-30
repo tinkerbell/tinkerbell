@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/insomniacslk/dhcp/dhcpv6"
-	"github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	v1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"github.com/tinkerbell/tinkerbell/pkg/data"
 	tbotel "github.com/tinkerbell/tinkerbell/pkg/otel"
 	"github.com/tinkerbell/tinkerbell/smee/internal/dhcp"
@@ -32,7 +32,7 @@ const (
 
 // BackendReader is the interface for getting data from a backend.
 type BackendReader interface {
-	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*tinkerbell.Hardware, error)
+	FilterHardware(ctx context.Context, opts data.HardwareFilter) (*v1alpha2.Hardware, error)
 }
 
 // BootURLSource supplies DHCPv6 request parsing options and boot URLs.
@@ -156,7 +156,7 @@ func (h *Handler) Handle(ctx context.Context, conn net.PacketConn, peer net.Addr
 	// Craft reply message
 	reply, err := dhcpv6.NewReplyFromMessage(i.Msg,
 		dhcpv6.WithServerID(h.serverID),
-		dhcpv6.WithInformationRefreshTime(h.informationRefreshTime),
+		dhcpv6.WithInformationRefreshTime(h.refreshTimeFor(hw)),
 	)
 	if err != nil {
 		log.Error(err, "failed to create DHCPv6 reply")
@@ -164,7 +164,7 @@ func (h *Handler) Handle(ctx context.Context, conn net.PacketConn, peer net.Addr
 		return
 	}
 
-	bootURL, err := h.bootURL(ctx, i, hw)
+	bootURL, params, err := h.bootURL(ctx, i, hw)
 	if errors.Is(err, v6.ErrNoBootURL) {
 		log.Info("bootURL error, DHCPv6 packet: no boot URL available", "error", err.Error())
 		span.SetStatus(codes.Ok, "no boot URL available")
@@ -176,8 +176,9 @@ func (h *Handler) Handle(ctx context.Context, conn net.PacketConn, peer net.Addr
 		return
 	}
 	v6.ApplyBootOptions(reply, i, bootURL)
+	v6.ApplyBootFileParams(reply, params)
 
-	v6.ApplyRequestedStatelessOptions(reply, i, hw.DHCP, h.dnsDefaults)
+	v6.ApplyRequestedStatelessOptions(reply, i, hw.DHCPv6, h.dnsDefaults)
 
 	response, err := v6.WriteReply(conn, peer, i.Relay, reply)
 	if err != nil {
@@ -220,13 +221,13 @@ func (h *Handler) resolveHardware(ctx context.Context, i v6.Info, log logr.Logge
 		return dhcp.Hardware{}, false
 	}
 
-	if hw.DHCP != nil && hw.DHCP.Disabled {
+	if hw.DHCPv6 != nil && hw.DHCPv6.Disabled {
 		log.Info("ignoring DHCPv6 packet: DHCP is disabled for this MAC address")
 		span.SetStatus(codes.Ok, "DHCP is disabled for this MAC address")
 		return dhcp.Hardware{}, false
 	}
 
-	if hw.DHCP == nil {
+	if hw.DHCPv6 == nil {
 		log.Info("ignoring DHCPv6 packet: DHCP unavailable")
 		span.SetStatus(codes.Ok, "DHCP unavailable")
 		return dhcp.Hardware{}, false
@@ -235,9 +236,13 @@ func (h *Handler) resolveHardware(ctx context.Context, i v6.Info, log logr.Logge
 	return hw, true
 }
 
-func (h *Handler) bootURL(ctx context.Context, i v6.Info, hw dhcp.Hardware) (string, error) {
+// bootURL returns the boot file URL to serve and its parameters.
+func (h *Handler) bootURL(ctx context.Context, i v6.Info, hw dhcp.Hardware) (string, []string, error) {
 	if !i.IsBootfileURLOptionRequested() {
-		return "", nil
+		return "", nil, nil
+	}
+	if bootURL, params, ok := v6.HardwareBootFile(hw.Netboot); ok {
+		return bootURL, params, nil
 	}
 
 	var traceparent string
@@ -247,10 +252,19 @@ func (h *Handler) bootURL(ctx context.Context, i v6.Info, hw dhcp.Hardware) (str
 
 	bootURL, err := h.bootURLSource.BootURL(i, hw.Netboot, traceparent)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	return bootURL, nil
+	return bootURL, nil, nil
+}
+
+// refreshTimeFor returns the information refresh time to serve hw: its own,
+// clamped like the configured one, or the configured one.
+func (h *Handler) refreshTimeFor(hw dhcp.Hardware) time.Duration {
+	if hw.DHCPv6 != nil && hw.DHCPv6.InformationRefreshTime > 0 {
+		return informationRefreshTime(time.Duration(hw.DHCPv6.InformationRefreshTime) * time.Second)
+	}
+	return h.informationRefreshTime
 }
 
 func errString(err error) string {

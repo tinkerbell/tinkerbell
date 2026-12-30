@@ -254,6 +254,8 @@ type OSIE struct {
 
 // DHCP configuration.
 // +kubebuilder:validation:XValidation:rule=(has(self.tftp_server_name) && self.tftp_server_name != "") == (has(self.boot_file_name) && self.boot_file_name != ""),message="TFTPServerName and BootFileName must both be specified or both be empty"
+//
+// +k8s:conversion-gen=false
 type DHCP struct {
 	// +kubebuilder:validation:Pattern="([0-9a-f]{2}[:]){5}([0-9a-f]{2})"
 	MAC         string   `json:"mac,omitempty"`
@@ -682,6 +684,8 @@ type BlockDevice struct {
 }
 
 // NetworkInterface describes a network adapter and its ports.
+//
+// +k8s:conversion-gen=false
 type NetworkInterface struct {
 	// Name is the OS-visible interface name (e.g. "eno1"). In-band only.
 	//+optional
@@ -879,6 +883,8 @@ type PSU struct {
 }
 
 // TPM describes a trusted platform module. Out-of-band only.
+//
+// +k8s:conversion-gen=false
 type TPM struct {
 	//+optional
 	Vendor string `json:"vendor,omitempty"`

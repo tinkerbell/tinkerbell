@@ -1,0 +1,144 @@
+{
+  "kind": "Workflow",
+  "apiVersion": "tinkerbell.org/v1alpha2",
+  "metadata": {
+    "name": "node-1-two",
+    "namespace": "tinkerbell",
+    "uid": "0c7b0a4e-1a8e-4f7c-9a52-6d2b5f1e9a01",
+    "resourceVersion": "4242",
+    "generation": 3,
+    "creationTimestamp": "2025-12-06T05:46:40Z"
+  },
+  "spec": {
+    "timeoutSeconds": 3600,
+    "tasks": [
+      {
+        "name": "prepare",
+        "target": {
+          "hardwareRef": {
+            "name": "node-1"
+          }
+        },
+        "renderPolicy": "OnCreate",
+        "boot": {
+          "method": "Netboot",
+          "netbootPolicy": "EnabledDuringTask"
+        },
+        "taskRef": {
+          "name": "prepare"
+        }
+      },
+      {
+        "name": "install",
+        "target": {
+          "hardwareRef": {
+            "name": "node-1"
+          }
+        },
+        "renderPolicy": "OnCreate",
+        "taskRef": {
+          "name": "install"
+        }
+      }
+    ],
+    "vars": {
+      "x": "y"
+    }
+  },
+  "status": {
+    "startTime": "2025-12-06T05:48:20Z",
+    "conditions": [
+      {
+        "type": "Succeeded",
+        "status": "Unknown",
+        "lastTransitionTime": "2025-12-06T05:48:30Z",
+        "reason": "Running",
+        "message": ""
+      },
+      {
+        "type": "TemplateRenderedSuccess",
+        "status": "True",
+        "lastTransitionTime": "2025-12-06T05:48:20Z",
+        "reason": "Complete",
+        "message": ""
+      }
+    ],
+    "tasks": [
+      {
+        "name": "prepare",
+        "id": "01JTASKULIDPREPARE00000000",
+        "state": "Succeeded",
+        "agentID": "00:11:22:33:44:55",
+        "boot": {
+          "netbootEnabledTime": "2025-12-06T05:48:30Z",
+          "jobs": {
+            "netboot-node-1-two": {
+              "uid": "9d3c8a1e-0000-4000-8000-000000000001",
+              "complete": true
+            }
+          }
+        },
+        "actions": [
+          {
+            "name": "wipe",
+            "image": "img/wipe",
+            "env": {
+              "A": "1",
+              "B": "2"
+            },
+            "volumes": [
+              "/t:/t",
+              "/a:/a"
+            ],
+            "id": "01JACTIONWIPE0000000000000",
+            "state": "Succeeded"
+          }
+        ]
+      },
+      {
+        "name": "install",
+        "id": "01JTASKULIDTASK00000000000",
+        "state": "Running",
+        "agentID": "00:11:22:33:44:55",
+        "startTime": "2025-12-06T05:50:00Z",
+        "boot": {
+          "jobs": {
+            "iso-mount-node-1-two-1": {
+              "uid": "9d3c8a1e-0000-4000-8000-000000000002"
+            }
+          }
+        },
+        "actions": [
+          {
+            "name": "stream",
+            "image": "img/stream",
+            "command": "sh",
+            "args": [
+              "-c",
+              "x"
+            ],
+            "retries": 2,
+            "timeoutSeconds": 90,
+            "background": true,
+            "id": "01JACTIONSTREAM00000000000",
+            "state": "Succeeded"
+          },
+          {
+            "name": "reboot",
+            "image": "img/reboot",
+            "id": "01JTASKULIDACTION000000000",
+            "state": "Running",
+            "message": "rebooting",
+            "startTime": "2025-12-06T05:51:00Z"
+          },
+          {
+            "name": "verify",
+            "image": "img/verify",
+            "id": "01JACTIONVERIFY0000000000",
+            "state": "Pending"
+          }
+        ]
+      }
+    ]
+  }
+}

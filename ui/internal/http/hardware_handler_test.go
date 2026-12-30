@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	tinkv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	tinkv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -132,18 +132,18 @@ func TestHandleHardwareDetail_Found(t *testing.T) {
 
 func TestHandleHardwareDetail_WithOutOfBandAttributes(t *testing.T) {
 	hw := newTestHardware("hw-1", "default", "aa:bb:cc:dd:ee:01", "192.168.1.1")
-	hw.Status.Attributes = &tinkv1alpha1.HardwareAttributes{
-		OutOfBand: &tinkv1alpha1.Attributes{
+	hw.Status.Attributes = &tinkv1alpha2.HardwareAttributes{
+		OutOfBand: &tinkv1alpha2.Attributes{
 			LastUpdated:      &metav1.Time{},
 			CollectionMethod: "redfish",
-			BIOS: &tinkv1alpha1.BIOS{
+			BIOS: &tinkv1alpha2.BIOS{
 				Vendor:          "Dell Inc.",
 				FirmwareVersion: "2.10.2",
 			},
-			PSUs: []tinkv1alpha1.PSU{
+			PSUs: []tinkv1alpha2.PSU{
 				{
 					Vendor: "Dell",
-					Status: &tinkv1alpha1.ComponentStatus{Health: "OK"},
+					Status: &tinkv1alpha2.ComponentStatus{Health: "OK"},
 				},
 			},
 		},
@@ -220,24 +220,24 @@ func TestHandleHardwareDetail_NotFound(t *testing.T) {
 
 func TestHandleHardwareDetail_WithInBandAttributes(t *testing.T) {
 	hw := newTestHardware("hw-1", "default", "aa:bb:cc:dd:ee:01", "192.168.1.1")
-	hw.Status.Attributes = &tinkv1alpha1.HardwareAttributes{
-		InBand: &tinkv1alpha1.Attributes{
+	hw.Status.Attributes = &tinkv1alpha2.HardwareAttributes{
+		InBand: &tinkv1alpha2.Attributes{
 			CollectionMethod: "agent",
-			CPU: &tinkv1alpha1.CPU{
+			CPU: &tinkv1alpha2.CPU{
 				TotalCores:   8,
 				TotalThreads: 16,
 			},
-			Product: &tinkv1alpha1.Product{
+			Product: &tinkv1alpha2.Product{
 				Name:   "PowerEdge R750",
 				Vendor: "Dell Inc.",
 			},
-			NetworkInterfaces: []tinkv1alpha1.NetworkInterface{
+			NetworkInterfaces: []tinkv1alpha2.AttributeNetworkInterface{
 				{
 					Name: "eno1",
-					Ports: []tinkv1alpha1.NetworkPort{
+					Ports: []tinkv1alpha2.NetworkPort{
 						{
 							MAC: "aa:bb:cc:dd:ee:ff",
-							LLDPNeighbors: []tinkv1alpha1.LLDPNeighbor{
+							LLDPNeighbors: []tinkv1alpha2.LLDPNeighbor{
 								{
 									ChassisID:  "aa:bb:cc:00:11:22",
 									SystemName: "switch01",
@@ -345,5 +345,35 @@ func TestHandleHome_WithHardware(t *testing.T) {
 	body := w.Body.String()
 	if !contains(body, "hw-1") {
 		t.Error("response should contain hw-1")
+	}
+}
+
+func TestHandleHardwareList_ShowsFirstInterfaceInMACOrder(t *testing.T) {
+	hw := newTestHardware("hw-1", "default", "aa:bb:cc:dd:ee:02", "192.168.1.2")
+	hw.Spec.NetworkInterfaces["aa:bb:cc:dd:ee:01"] = tinkv1alpha2.NetworkInterface{
+		IPAM: &tinkv1alpha2.IPAM{IPv4: &tinkv1alpha2.IPConfig{Address: "192.168.1.1", Prefix: 24}},
+	}
+	kubeClient := newFakeKubeClient(newTestNamespace("default"), hw)
+
+	c, w := setupTestContext("/hardware", kubeClient)
+	HandleHardwareList(c, testLog)
+
+	body := w.Body.String()
+	if !contains(body, "aa:bb:cc:dd:ee:01") || !contains(body, "192.168.1.1") {
+		t.Error("the list should show the first interface in MAC order")
+	}
+	if contains(body, "aa:bb:cc:dd:ee:02") {
+		t.Error("the list should show one interface per Hardware")
+	}
+}
+
+func TestHandleHardwareList_NoInterfaces(t *testing.T) {
+	kubeClient := newFakeKubeClient(newTestNamespace("default"), newTestHardware("hw-1", "default", "", ""))
+
+	c, w := setupTestContext("/hardware", kubeClient)
+	HandleHardwareList(c, testLog)
+
+	if !contains(w.Body.String(), "N/A") {
+		t.Error("Hardware without interfaces should show N/A")
 	}
 }

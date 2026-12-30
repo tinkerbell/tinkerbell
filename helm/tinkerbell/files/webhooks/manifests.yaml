@@ -1,0 +1,90 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-tinkerbell-org-v1alpha2-hardware
+  failurePolicy: Fail
+  matchPolicy: Equivalent
+  name: validation.hardware.tinkerbell.org
+  rules:
+  - apiGroups:
+    - tinkerbell.org
+    apiVersions:
+    - v1alpha2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - hardware
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-tinkerbell-org-v1alpha2-policy
+  failurePolicy: Fail
+  matchPolicy: Equivalent
+  name: validation.policy.tinkerbell.org
+  rules:
+  - apiGroups:
+    - tinkerbell.org
+    apiVersions:
+    - v1alpha2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - policies
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-tinkerbell-org-v1alpha2-task
+  failurePolicy: Fail
+  matchPolicy: Equivalent
+  name: validation.task.tinkerbell.org
+  rules:
+  - apiGroups:
+    - tinkerbell.org
+    apiVersions:
+    - v1alpha2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - tasks
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-tinkerbell-org-v1alpha2-workflow
+  failurePolicy: Fail
+  matchPolicy: Equivalent
+  name: validation.workflow.tinkerbell.org
+  rules:
+  - apiGroups:
+    - tinkerbell.org
+    apiVersions:
+    - v1alpha2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - workflows
+  sideEffects: None

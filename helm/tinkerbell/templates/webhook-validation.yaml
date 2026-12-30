@@ -1,0 +1,32 @@
+{{- if and .Values.webhook.enabled .Values.webhook.validation.enabled }}
+{{- /*
+files/webhooks/manifests.yaml is generated from the kubebuilder:webhook markers of pkg/webhooks
+(make manifests): the webhook configurations, with a placeholder for what belongs to a release.
+They are installed here with the name of the release, its webhook Service, and the CA that
+cert-manager issued its certificate with.
+*/}}
+{{- $policy := .Values.webhook.validation.failurePolicy }}
+{{- if not (has $policy (list "Fail" "Ignore")) }}
+  {{- fail (printf "webhook.validation.failurePolicy: %q is not Fail or Ignore" (toString $policy)) }}
+{{- end }}
+{{- $webhook := printf "%s-webhook" .Values.name }}
+{{- $namespaces := include "tinkerbell.watchedNamespaces" . | fromJsonArray }}
+{{- range $doc := regexSplit "(?m)^---\\s*$" (.Files.Get "files/webhooks/manifests.yaml") -1 }}
+{{- $config := $doc | fromYaml }}
+{{- if $config.webhooks }}
+{{- $_ := set $config.metadata "name" $webhook }}
+{{- $_ := set $config.metadata "annotations" (dict "cert-manager.io/inject-ca-from" (printf "%s/%s" $.Release.Namespace $webhook)) }}
+{{- range $hook := $config.webhooks }}
+{{- $_ := set $hook.clientConfig.service "name" $webhook }}
+{{- $_ := set $hook.clientConfig.service "namespace" $.Release.Namespace }}
+{{- $_ := set $hook "failurePolicy" $policy }}
+{{- /* Tinkerbell reads these namespaces alone, so it validates the objects of these alone. */}}
+{{- if $namespaces }}
+{{- $_ := set $hook "namespaceSelector" (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" $namespaces))) }}
+{{- end }}
+{{- end }}
+---
+{{ toYaml $config }}
+{{- end }}
+{{- end }}
+{{- end }}

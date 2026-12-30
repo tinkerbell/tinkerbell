@@ -61,6 +61,8 @@ func (p ProviderName) String() string {
 }
 
 // ProviderOptions hold provider specific configurable options.
+//
+// +k8s:conversion-gen=false
 type ProviderOptions struct {
 	// PreferredOrder allows customizing the order that BMC providers are called.
 	// Providers added to this list will be moved to the front of the default order.
@@ -97,6 +99,8 @@ type ProviderOptions struct {
 }
 
 // Connection contains connection data for a Baseboard Management Controller.
+//
+// +k8s:conversion-gen=false
 type Connection struct {
 	// Host is the host IP address or hostname of the Machine.
 	// +kubebuilder:validation:MinLength=1

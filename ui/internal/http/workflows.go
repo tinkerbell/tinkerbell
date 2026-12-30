@@ -3,15 +3,20 @@ package webhttp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/a-h/templ"
 	"github.com/go-logr/logr"
 
 	"github.com/gin-gonic/gin"
-	tinkv1alpha1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	tinkv1alpha2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/pkg/constant"
 	"github.com/tinkerbell/tinkerbell/ui/templates"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -20,33 +25,126 @@ const (
 	namePluralWorkflow   = "Workflows"
 )
 
-// isWorkflowDisabled reports whether spec.disabled is set and true.
-func isWorkflowDisabled(wf *tinkv1alpha1.Workflow) bool {
-	return wf.Spec.Disabled != nil && *wf.Spec.Disabled
+// isWorkflowDisabled reports whether the Workflow has a disabled annotation
+// with a reason; an annotation without one does not disable it.
+func isWorkflowDisabled(wf *tinkv1alpha2.Workflow) bool {
+	return wf.Annotations[constant.DisabledAnnotation] != ""
+}
+
+// workflowState returns the state of a Workflow, from its Succeeded condition:
+// Pending, Running, Succeeded or Failed. It is empty when the controller has
+// not reported yet.
+func workflowState(wf *tinkv1alpha2.Workflow) string {
+	succeeded := apimeta.FindStatusCondition(wf.Status.Conditions, tinkv1alpha2.WorkflowConditionSucceeded)
+	switch {
+	case succeeded == nil:
+		return ""
+	case succeeded.Status == metav1.ConditionTrue:
+		return "Succeeded"
+	case succeeded.Status == metav1.ConditionFalse:
+		return statusFailed
+	case succeeded.Reason == tinkv1alpha2.ReasonRunning:
+		return statusRunning
+	}
+	return statusPending
+}
+
+// workflowProgress returns the Task and Action a Workflow is at, and the Agent
+// running that Task: the first Task of the status that has not succeeded and,
+// in it, the first Action that has not. When every Task has succeeded, the
+// Agent is the one of the last Task and the Task and Action are empty.
+func workflowProgress(wf *tinkv1alpha2.Workflow) (task, action, agent string) {
+	for _, t := range wf.Status.Tasks {
+		if t.State == tinkv1alpha2.WorkflowTaskStateSucceeded {
+			agent = t.AgentID
+			continue
+		}
+		for _, a := range t.Actions {
+			if a.State != tinkv1alpha2.ActionStateSucceeded {
+				action = a.Name
+				break
+			}
+		}
+		return t.Name, action, t.AgentID
+	}
+	return "", "", agent
+}
+
+// workflowTaskRefs describes the Tasks of a Workflow.
+func workflowTaskRefs(wf *tinkv1alpha2.Workflow) []templates.TaskRef {
+	refs := make([]templates.TaskRef, 0, len(wf.Spec.Tasks))
+	for _, t := range wf.Spec.Tasks {
+		ref := templates.TaskRef{Task: t.Name, AgentID: t.Target.AgentID}
+		if t.TimeoutSeconds != nil {
+			ref.Timeout = strconv.FormatInt(*t.TimeoutSeconds, 10) + "s"
+		}
+		if t.TaskRef != nil {
+			ref.Name, ref.Namespace = t.TaskRef.Name, wf.Namespace
+		}
+		if r := t.Target.HardwareRef; r != nil && r.Name != "" {
+			ref.Hardware = wf.Namespace + "/" + r.Name
+		}
+		if t.Boot != nil {
+			ref.BootOptions = describeBoot(*t.Boot)
+		}
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+// describeBoot summarizes boot options, e.g. "Netboot, EnabledDuringTask".
+func describeBoot(b tinkv1alpha2.Boot) string {
+	var parts []string
+	if b.Method != "" {
+		parts = append(parts, string(b.Method))
+	}
+	if b.NetbootPolicy != "" {
+		parts = append(parts, string(b.NetbootPolicy))
+	}
+	if b.ISOBoot != nil && b.ISOBoot.URL != "" {
+		parts = append(parts, "ISO "+b.ISOBoot.URL)
+	}
+	if c := b.CustomBoot; c != nil {
+		parts = append(parts, fmt.Sprintf("%d pre and %d post operations", len(c.PreOperations), len(c.PostOperations)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// workflowHardware lists the distinct Hardware a Workflow's Tasks run against,
+// as "namespace/name".
+func workflowHardware(wf *tinkv1alpha2.Workflow) []string {
+	var out []string
+	for _, t := range wf.Spec.Tasks {
+		if r := t.Target.HardwareRef; r != nil && r.Name != "" {
+			if hw := wf.Namespace + "/" + r.Name; !slices.Contains(out, hw) {
+				out = append(out, hw)
+			}
+		}
+	}
+	return out
 }
 
 // toWorkflowRow converts a Workflow resource into its list-view representation.
 // CanUpdate is left false; call setCanUpdatePermissions afterwards to fill it
 // in for disabled rows.
-func toWorkflowRow(wf tinkv1alpha1.Workflow) templates.Workflow {
-	task := ""
-	action := ""
-	agent := ""
-	if wf.Status.CurrentState != nil {
-		task = wf.Status.CurrentState.TaskName
-		action = wf.Status.CurrentState.ActionName
-		agent = wf.Status.CurrentState.AgentID
+func toWorkflowRow(wf tinkv1alpha2.Workflow) templates.Workflow {
+	task, action, agent := workflowProgress(&wf)
+	var tasks []string
+	for _, t := range wf.Spec.Tasks {
+		if t.TaskRef != nil {
+			tasks = append(tasks, t.TaskRef.Name)
+		}
 	}
 	return templates.Workflow{
-		Name:        wf.Name,
-		Namespace:   wf.Namespace,
-		TemplateRef: wf.Spec.TemplateRef,
-		State:       string(wf.Status.State),
-		Disabled:    isWorkflowDisabled(&wf),
-		Task:        task,
-		Action:      action,
-		Agent:       agent,
-		CreatedAt:   wf.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
+		Name:      wf.Name,
+		Namespace: wf.Namespace,
+		Tasks:     tasks,
+		State:     workflowState(&wf),
+		Disabled:  isWorkflowDisabled(&wf),
+		Task:      task,
+		Action:    action,
+		Agent:     agent,
+		CreatedAt: wf.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
 	}
 }
 
@@ -213,33 +311,25 @@ func HandleWorkflowDetail(c *gin.Context, log logr.Logger) {
 	specYAML, _ := yaml.Marshal(&wf.Spec)
 	statusYAML, _ := yaml.Marshal(&wf.Status)
 
-	task := ""
-	action := ""
-	agent := ""
-	if wf.Status.CurrentState != nil {
-		task = wf.Status.CurrentState.TaskName
-		action = wf.Status.CurrentState.ActionName
-		agent = wf.Status.CurrentState.AgentID
-	}
+	task, action, agent := workflowProgress(wf)
 
 	wfDetail := templates.WorkflowDetail{
-		Name:              wf.Name,
-		Namespace:         wf.Namespace,
-		TemplateRef:       wf.Spec.TemplateRef,
-		HardwareRef:       wf.Spec.HardwareRef,
-		State:             string(wf.Status.State),
-		Disabled:          isWorkflowDisabled(wf),
-		CanUpdate:         canPatchWorkflows(ctx, client, log, namespace),
-		Task:              task,
-		Action:            action,
-		Agent:             agent,
-		TemplateRendering: string(wf.Status.TemplateRendering),
-		CreatedAt:         wf.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
-		Labels:            wf.Labels,
-		Annotations:       wf.Annotations,
-		SpecYAML:          string(specYAML),
-		StatusYAML:        string(statusYAML),
-		YAML:              string(yamlBytes),
+		Name:        wf.Name,
+		Namespace:   wf.Namespace,
+		Hardware:    workflowHardware(wf),
+		State:       workflowState(wf),
+		Disabled:    isWorkflowDisabled(wf),
+		CanUpdate:   canPatchWorkflows(ctx, client, log, namespace),
+		Task:        task,
+		Action:      action,
+		Agent:       agent,
+		CreatedAt:   wf.GetCreationTimestamp().Format("2006-01-02 15:04:05"),
+		Labels:      wf.Labels,
+		Annotations: wf.Annotations,
+		Tasks:       workflowTaskRefs(wf),
+		SpecYAML:    string(specYAML),
+		StatusYAML:  string(statusYAML),
+		YAML:        string(yamlBytes),
 	}
 
 	cfg := templates.PageConfig{
@@ -251,8 +341,8 @@ func HandleWorkflowDetail(c *gin.Context, log logr.Logger) {
 	RenderComponent(c.Request.Context(), c.Writer, component, log)
 }
 
-// HandleWorkflowEnable handles enabling a disabled workflow (setting spec.disabled
-// to false) and returns the updated control fragment for an htmx swap. There is
+// HandleWorkflowEnable handles enabling a disabled workflow (removing its
+// disabled annotation) and returns the updated control fragment for an htmx swap. There is
 // deliberately no way to disable a workflow through this endpoint: see WorkflowDisabledControl.
 func HandleWorkflowEnable(c *gin.Context, log logr.Logger) {
 	ctx := c.Request.Context()

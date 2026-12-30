@@ -3,12 +3,14 @@ package controller_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
 	"github.com/go-logr/logr"
 	"github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
+	bmcv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	"github.com/tinkerbell/tinkerbell/rufio/internal/controller"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -242,9 +244,9 @@ func TestMachineControllerSkipsStatusUpdates(t *testing.T) {
 
 	contacted := make(chan string, 2)
 	connect := newTestClient(&testProvider{Powerstate: "on"})
-	bmcClient := func(ctx context.Context, log logr.Logger, host, username, password string, opts *controller.BMCOptions) (*bmclib.Client, error) {
-		contacted <- host
-		return connect(ctx, log, host, username, password, opts)
+	bmcClient := func(ctx context.Context, log logr.Logger, conn *bmcv2.Connection, creds controller.Credentials) (*bmclib.Client, error) {
+		contacted <- conn.Host
+		return connect(ctx, log, conn, creds)
 	}
 
 	informer := &watchedInformer{
@@ -430,5 +432,37 @@ func createHMACSecret() *corev1.Secret {
 		Data: map[string][]byte{
 			"secret": []byte("superSecret1"),
 		},
+	}
+}
+
+// A v1alpha2 connection reads its Secrets from the namespace of the object that holds it, so a
+// Machine that names a Secret elsewhere cannot be connected to. Its status says so, instead of
+// keeping what an earlier version reported, and it is not retried until it changes.
+func TestMachineWithSecretInAnotherNamespace(t *testing.T) {
+	bm := createMachine()
+	bm.Spec.Connection.AuthSecretRef.Namespace = "elsewhere"
+	bm.Status.Power = bmc.On
+	bm.SetCondition(bmc.Contactable, bmc.ConditionTrue)
+	cl := newClientBuilder().WithObjects(bm).Build()
+	r := controller.NewMachineReconciler(cl, events.NewFakeRecorder(2), newTestClient(&testProvider{}), 0, 0, true)
+
+	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: bm.Namespace, Name: bm.Name}})
+	if !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("Reconcile() error = %v, want a terminal error", err)
+	}
+	if strings.Contains(err.Error(), "template") {
+		t.Errorf("Reconcile() error = %v: a Machine is not a template", err)
+	}
+
+	got := &bmc.Machine{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: bm.Namespace, Name: bm.Name}, got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Power != bmc.Unknown {
+		t.Errorf("powerState = %q, want %q", got.Status.Power, bmc.Unknown)
+	}
+	if len(got.Status.Conditions) != 1 || got.Status.Conditions[0].Type != bmc.Contactable ||
+		got.Status.Conditions[0].Status != bmc.ConditionFalse || !strings.Contains(got.Status.Conditions[0].Message, "elsewhere/"+bm.Spec.Connection.AuthSecretRef.Name) {
+		t.Errorf("conditions = %+v, want Contactable False naming the Secret", got.Status.Conditions)
 	}
 }
