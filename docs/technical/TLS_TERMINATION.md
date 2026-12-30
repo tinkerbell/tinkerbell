@@ -20,7 +20,7 @@ The following services support TLS termination:
 
 ## TLS Certificate Requirements
 
-When enabling TLS for Smee's iPXE services, note that iPXE only supports RSA certificates. If you provide an ECDSA certificate, a warning will be logged, and iPXE clients may be unable to connect via HTTPS.
+When enabling TLS for Smee's iPXE services, note that iPXE only supports RSA certificates. If you provide an ECDSA certificate, a warning will be logged at startup, or when a renewed certificate is loaded, and iPXE clients may be unable to connect via HTTPS.
 
 ## Configuration
 
@@ -129,6 +129,12 @@ The TLS configuration uses TLS 1.2 as the minimum version to ensure security whi
 ### gRPC Server TLS Configuration
 
 The gRPC server uses the provided TLS certificate for securing communications between Tink Agents and the Tink Server. This enables encrypted communication for all gRPC API calls.
+
+### Certificate Reloads
+
+Tinkerbell re-reads the certificate and key files every 30 seconds, so a certificate renewed on disk, for example by cert-manager into a mounted Secret, is served without a restart. The HTTPS server and the gRPC server share the loaded certificate, so they always serve the same one. New connections get the new certificate, and established connections are kept. If the new files can't be loaded, Tinkerbell logs `failed to reload TLS certificate, serving the previous one` under the `tls` logger, retries on the next interval, and keeps serving the last certificate it loaded.
+
+Mount the Secret as a directory. The kubelet never updates a file mounted with `subPath`, so a renewed certificate would not reach the servers.
 
 ## DNS Configuration for TLS
 

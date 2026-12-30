@@ -51,7 +51,7 @@ const (
 func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.SmeeConfig, h *flag.TootlesConfig, uic *flag.UIConfig, startTime time.Time, readyChecks map[string]healthz.Checker) error {
 	httpLog := getLogger(globals.LogLevel).WithName("http")
 	routeList := &httpserver.Routes{}
-	tlsEnabled := len(s.Config.TLS.Certs) > 0
+	tlsEnabled := s.Config.TLS.GetCertificate != nil
 
 	// Smee HTTP handlers
 	if globals.EnableSmee {
@@ -205,7 +205,7 @@ func startHTTPServer(ctx context.Context, globals *flag.GlobalConfig, s *flag.Sm
 		func(c *httpserver.Config) {
 			c.V4 = httpserver.Listener{Addr: globals.BindAddr, HTTPPort: globals.HTTPPort, HTTPSPort: globals.HTTPSPort, HTTPHandler: httpHandler, HTTPSHandler: httpsHandler, Enabled: globals.ListenerFamilies.HasV4()}
 			c.V6 = httpserver.Listener{Addr: globals.BindAddrV6, HTTPPort: globals.HTTPPortV6, HTTPSPort: globals.HTTPSPortV6, HTTPHandler: httpHandlerV6, HTTPSHandler: httpsHandlerV6, Enabled: globals.ListenerFamilies.HasV6()}
-			c.TLSCerts = s.Config.TLS.Certs
+			c.GetCertificate = s.Config.TLS.GetCertificate
 		},
 	}
 	srv := httpserver.NewConfig(opts...)
