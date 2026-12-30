@@ -73,6 +73,7 @@ func TestTaskReconcile(t *testing.T) {
 		shouldErr                bool
 		timeoutErr               bool
 		wantNetworkBootCallOrder []string
+		wantVirtualMediaCalls    []string
 	}{
 		"success power on": {
 			taskName: "PowerOn",
@@ -351,6 +352,30 @@ func TestTaskReconcile(t *testing.T) {
 			provider:  &testProvider{HTTPBootTLSModeOK: false},
 			shouldErr: true,
 		},
+		"virtual media insert ejects first by default": {
+			taskName:              "VirtualMedia",
+			action:                bmc.Action{VirtualMediaAction: &bmc.VirtualMediaAction{Kind: "USBStick", MediaURL: "http://example.com/config.img"}},
+			provider:              &testProvider{VirtualMediaOK: true},
+			wantVirtualMediaCalls: []string{"SetVirtualMedia USBStick http://example.com/config.img"},
+		},
+		"virtual media insert into a slot sets that slot alone": {
+			taskName:              "VirtualMedia",
+			action:                bmc.Action{VirtualMediaAction: &bmc.VirtualMediaAction{Kind: "USBStick", MediaURL: "http://example.com/config.img", Slot: "USB2"}},
+			provider:              &testProvider{VirtualMediaOK: true},
+			wantVirtualMediaCalls: []string{"SetVirtualMediaSlot USB2 USBStick http://example.com/config.img"},
+		},
+		"virtual media eject of a slot ejects that slot alone": {
+			taskName:              "VirtualMedia",
+			action:                bmc.Action{VirtualMediaAction: &bmc.VirtualMediaAction{Kind: bmc.VirtualMediaCD, Slot: "USB1"}},
+			provider:              &testProvider{VirtualMediaOK: true},
+			wantVirtualMediaCalls: []string{"SetVirtualMediaSlot USB1 CD "},
+		},
+		"failure on virtual media insert into a slot": {
+			taskName:  "VirtualMedia",
+			action:    bmc.Action{VirtualMediaAction: &bmc.VirtualMediaAction{Kind: "Floppy", MediaURL: "http://example.com/config.img", Slot: "USB2"}},
+			provider:  &testProvider{ErrVirtualMediaInsert: errors.New("virtual media slot USB2 does not take Floppy")},
+			shouldErr: true,
+		},
 		"success http boot tls mode set before url": {
 			taskName:                 "HTTPBootTLSModeAndURL",
 			action:                   getAction("HTTPBootTLSModeAndURL"),
@@ -409,6 +434,11 @@ func TestTaskReconcile(t *testing.T) {
 				}
 			}
 
+			if tt.wantVirtualMediaCalls != nil {
+				if diff := cmp.Diff(tt.provider.VirtualMediaCalls, tt.wantVirtualMediaCalls); diff != "" {
+					t.Fatalf("unexpected virtual media calls: %v", diff)
+				}
+			}
 			var retrieved bmc.Task
 			if err = cluster.Get(context.Background(), request.NamespacedName, &retrieved); err != nil {
 				t.Fatalf("expected nil err, got: %v", err)

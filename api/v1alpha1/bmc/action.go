@@ -48,6 +48,16 @@ type VirtualMediaAction struct {
 
 	// Kind represents the kind of virtual media.
 	Kind VirtualMediaKind `json:"kind"`
+
+	// Slot, when set, is the Id of the BMC's VirtualMedia resource the action sets (for example
+	// USB1 or VirtualMedia2), and every other slot is left as it is. An insert (mediaURL set)
+	// ejects the slot's media, then inserts mediaURL into it; an eject (mediaURL empty) ejects
+	// that slot alone. The slot must list the kind. Name a slot for each image to attach several
+	// at once, in a known order, on a BMC whose slots each list several kinds (for example CD and
+	// USBStick). Unset, an insert or an eject applies to every slot that lists the kind.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Slot string `json:"slot,omitempty"`
 }
 
 // SecureBootAction represents a UEFI Secure Boot operation. Exactly one field must be set; to
