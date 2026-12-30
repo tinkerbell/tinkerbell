@@ -28,6 +28,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	bmclib "github.com/bmc-toolbox/bmclib/v2"
+	"github.com/bmc-toolbox/bmclib/v2/constants"
 	bmclibErrs "github.com/bmc-toolbox/bmclib/v2/errors"
 	common "github.com/bmc-toolbox/common"
 	"github.com/ccoveille/go-safecast/v2"
@@ -421,7 +422,7 @@ func attributesFromDevice(device *common.Device, collectionMethod string, t *met
 	attrs := &tinkerbell.Attributes{
 		LastUpdated:      t,
 		CollectionMethod: collectionMethod,
-		Product:          productFromCommon(device.Common, logger),
+		Product:          productFromDevice(device, logger),
 		BIOS:             biosFromCommon(device.BIOS),
 		BMC:              bmcFromCommon(device.BMC, logger),
 		Baseboard:        baseboardFromMainboard(device.Mainboard),
@@ -579,17 +580,19 @@ func convertOrZero[NumOut, NumIn safecast.Number](logger logr.Logger, field stri
 	return v
 }
 
-// productFromCommon maps the top-level Device.Common fields — the machine's own
+// productFromDevice maps the top-level Device.Common fields — the machine's own
 // identity (e.g. the Redfish "System" resource) — separate from any individual
 // component like the Baseboard or BMC. POST code lives on the device-level status
 // in bmclib (only the asrockrack driver populates it), so it is mapped here rather
-// than onto BIOS.
-func productFromCommon(c common.Common, logger logr.Logger) *tinkerbell.Product {
+// than onto BIOS. The system UUID travels in the device metadata.
+func productFromDevice(device *common.Device, logger logr.Logger) *tinkerbell.Product {
+	c := device.Common
 	return &tinkerbell.Product{
 		Name:         c.ProductName,
 		Vendor:       c.Vendor,
 		Model:        c.Model,
 		SerialNumber: c.Serial,
+		UUID:         device.Metadata[constants.SystemUUIDMetadataKey],
 		Status:       postStatusFromCommon(c.Status, logger),
 	}
 }
